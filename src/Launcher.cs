@@ -1,0 +1,299 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using LibVLCSharp.Shared;
+
+namespace StreamIso.Player;
+
+/// <summary>
+/// Opens what the catalog asks for. It watches two files:
+///   state/current   a plain ISO path (a DVD, with menus), or "&lt;mode&gt;:&lt;path&gt;":
+///                     bluray:&lt;iso&gt;   a Blu-ray image with its menus (libbluray; BD-J in Java)
+///                     cd-s16l:&lt;bin&gt;  a raw audio CD image, little-endian samples (cd-s16b: big-endian)
+///                     file:&lt;path&gt;    an ordinary audio file (CUE sheets that point at WAV/FLAC)
+///                   empty or missing: close the disc.
+///   state/command   "&lt;sequence&gt; &lt;command&gt;", for what the rc port cannot carry:
+///                     popup        a Blu-ray's pop-up menu
+///                     menu-title   a DVD's Title menu (a Blu-ray: its pop-up menu, see below)
+///                     menu-&lt;n&gt;     a DVD's menu n of the menu title (1 Root, 2 Title, 3 Chapters, ...)
+/// Every disc opens paused: the catalog starts it once the browser can show and hear it.
+/// </summary>
+sealed class Launcher
+{
+    const int MaxRestarts = 3;
+    readonly Settings settings;
+    readonly Vlc vlc;
+    readonly AudioClock audio;
+    readonly string commandFile;
+    string current = "";
+    string lastCommand = "";
+    volatile bool failed;
+    int restarts;
+    DateTime opened;
+
+    public Launcher(Settings settings, Vlc vlc, AudioClock audio)
+    {
+        this.settings = settings;
+        this.vlc = vlc;
+        this.audio = audio;
+        commandFile = Path.Combine(Path.GetDirectoryName(settings.StateFile) ?? ".", "command");
+        vlc.Player.EncounteredError += (_, _) => failed = true;
+    }
+
+    /// <summary>A disc is open (the rc port answers).</summary>
+    public bool IsOpen { get; private set; }
+
+    public void Start(CancellationToken stop)
+    {
+        lastCommand = ReadLine(commandFile); // a command written before this start belongs to an earlier disc
+        new Thread(() => Run(stop)) { IsBackground = true, Name = "launcher" }.Start();
+        Log.Write($"watching {settings.StateFile}");
+    }
+
+    void Run(CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                Step();
+            }
+            catch (Exception e)
+            {
+                Log.Write("launcher: " + e.Message);
+            }
+
+            Thread.Sleep(300);
+        }
+    }
+
+    void Step()
+    {
+        var want = ReadLine(settings.StateFile);
+        if (want != current)
+        {
+            current = want;
+            restarts = 0;
+            Close();
+            if (want != "")
+            {
+                OpenMedia(want);
+            }
+            else
+            {
+                Log.Write("stopped");
+            }
+        }
+        else if (failed && IsOpen)
+        {
+            // libVLC gave up on the disc. Open it again (paused, as always), a few times at most; a disc that
+            // played for a minute resets the count.
+            if (DateTime.UtcNow - opened > TimeSpan.FromMinutes(1))
+            {
+                restarts = 0;
+            }
+
+            Close();
+            if (restarts < MaxRestarts)
+            {
+                restarts++;
+                Log.Write($"the disc failed; opening it again ({restarts}/{MaxRestarts})");
+                OpenMedia(current);
+            }
+            else
+            {
+                Log.Write($"the disc failed {MaxRestarts} times; waiting for another one");
+            }
+        }
+
+        var line = ReadLine(commandFile);
+        if (line != lastCommand)
+        {
+            lastCommand = line;
+            if (IsOpen && line.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [_, var command, ..])
+            {
+                Command(command);
+            }
+        }
+    }
+
+    void Close()
+    {
+        if (IsOpen)
+        {
+            IsOpen = false;
+            vlc.Close();
+            audio.Flush();
+        }
+
+        failed = false;
+    }
+
+    void OpenMedia(string want)
+    {
+        var (mode, target, fourcc) = want switch
+        {
+            _ when want.StartsWith("bluray:") => ("bluray", want[7..], ""),
+            _ when want.StartsWith("cd-s16l:") => ("cd", want[8..], "s16l"),
+            _ when want.StartsWith("cd-s16b:") => ("cd", want[8..], "s16b"),
+            _ when want.StartsWith("file:") => ("file", want[5..], ""),
+            _ => ("dvd", want, ""),
+        };
+
+        if (!target.StartsWith(settings.MediaPrefix) || target.Contains("/../") || !File.Exists(target))
+        {
+            Log.Write("path refused or missing: " + want);
+            return;
+        }
+
+        Log.Write($"opening ({mode}): {target}");
+        // A plain name for VLC's MRL: the real path may hold any character.
+        var ext = Regex.Replace(Path.GetExtension(target).TrimStart('.'), "[^A-Za-z0-9]", "");
+        var link = Path.Combine(Path.GetTempPath(), "current-media." + (ext == "" ? "bin" : ext));
+        File.Delete(link);
+        File.CreateSymbolicLink(link, target);
+
+        var options = new List<string>();
+        string mrl;
+        switch (mode)
+        {
+            case "bluray":
+                BlurayTracks(target, link);
+                mrl = "bluray://" + link;
+                options.Add(":start-paused");
+                break;
+            case "cd":
+                mrl = "file://" + link;
+                options.AddRange([":start-paused", ":demux=rawaud", ":rawaud-channels=2", ":rawaud-samplerate=44100", ":rawaud-fourcc=" + fourcc]);
+                break;
+            case "file":
+                mrl = "file://" + link;
+                break;
+            default:
+                mrl = "dvdnav://" + link;
+                options.Add(":start-paused");
+                break;
+        }
+
+        audio.Flush();
+        vlc.Open(mrl, options);
+        IsOpen = true;
+        opened = DateTime.UtcNow;
+    }
+
+    void Command(string command)
+    {
+        var p = vlc.Player;
+        Log.Write("command " + command);
+        if (command == "popup")
+        {
+            p.Navigate((uint)NavigationMode.Popup);
+        }
+        else if (command == "menu-title")
+        {
+            if (current.StartsWith("bluray:"))
+            {
+                // libVLC has no call for a Blu-ray's top menu; most discs offer the way back in the pop-up one.
+                p.Navigate((uint)NavigationMode.Popup);
+            }
+            else
+            {
+                DvdMenu(2);
+            }
+        }
+        else if (Regex.Match(command, "^menu-([0-9])$") is { Success: true } m)
+        {
+            DvdMenu(int.Parse(m.Groups[1].Value));
+        }
+        else
+        {
+            Log.Write("unknown command " + command);
+        }
+    }
+
+    // dvdnav's title 0 is the menus; its chapters are the menus a DVD may have: 1 Root, 2 Title, 3 Chapters,
+    // 4 Subtitles, 5 Audio, 6 Angle.
+    void DvdMenu(int menu)
+    {
+        var p = vlc.Player;
+        if (p.Title != 0)
+        {
+            p.Title = 0;
+            Thread.Sleep(300);
+        }
+
+        p.Chapter = menu;
+    }
+
+    // The audio and subtitle languages of a Blu-ray's main title, for the catalog's track lists: with menus,
+    // VLC names every track after the disc's first clip. Written to PLAYER_INFO/bluray-tracks.json:
+    //   {"iso": "<path>", "audio": ["eng", "fra", ...], "subtitles": ["eng", ...]}
+    void BlurayTracks(string iso, string link)
+    {
+        if (!Directory.Exists(settings.PlayerInfo))
+        {
+            return;
+        }
+
+        try
+        {
+            var start = new ProcessStartInfo("bd_list_titles") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            start.ArgumentList.Add("-l");
+            start.ArgumentList.Add(link);
+            using var process = Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit(30000);
+
+            string? main = null, index = null, aud = "", pg = "";
+            foreach (var raw in output.Split('\n'))
+            {
+                var line = raw.TrimEnd('\r');
+                if (line.StartsWith("Main title:"))
+                {
+                    main = line.Split(' ', StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(2);
+                }
+                else if (line.StartsWith("index:"))
+                {
+                    index = line.Split(' ', StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1);
+                }
+                else if (index != null && index == main && line.StartsWith("\tAUD:"))
+                {
+                    aud = line[5..];
+                }
+                else if (index != null && index == main && line.StartsWith("\tPG :"))
+                {
+                    pg = line[5..];
+                }
+            }
+
+            static string[] Codes(string s) =>
+                s.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(c => Regex.IsMatch(c, "^[a-z][a-z][a-z]?$")).ToArray();
+            var json = JsonSerializer.Serialize(new { iso, audio = Codes(aud), subtitles = Codes(pg) });
+            var output2 = Path.Combine(settings.PlayerInfo, "bluray-tracks.json");
+            File.WriteAllText(output2 + ".tmp", json + "\n");
+            File.Move(output2 + ".tmp", output2, true);
+            Log.Write("Blu-ray tracks: " + json);
+        }
+        catch (Exception e)
+        {
+            Log.Write("Blu-ray tracks: " + e.Message);
+        }
+    }
+
+    static string ReadLine(string path)
+    {
+        try
+        {
+            using var reader = new StreamReader(path);
+            return reader.ReadLine() ?? "";
+        }
+        catch (IOException)
+        {
+            return "";
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return "";
+        }
+    }
+}

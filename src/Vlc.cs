@@ -1,0 +1,235 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using LibVLCSharp.Shared;
+
+namespace StreamIso.Player;
+
+/// <summary>
+/// libVLC with no window: it plays a disc (DVD menus through libdvdnav, Blu-ray through libbluray) and hands out
+/// what it decodes. Pictures are 32-bit BGRX with their display aspect; sound is signed 16-bit stereo at 48 kHz.
+/// The menu highlights and subtitles are already drawn into the pictures.
+/// </summary>
+sealed class Vlc : IDisposable
+{
+    readonly LibVLC libVlc;
+    readonly MediaPlayer player;
+    readonly object gate = new();
+    IntPtr buffer;
+    int width, height;
+
+    // Three pictures in turn: libVLC writes one while the pump may still encode another.
+    readonly byte[]?[] pool = new byte[]?[3];
+    int latest = -1, inUse = -1;
+
+    // libVLC calls these from its own threads; the delegates must stay referenced while it plays.
+    readonly MediaPlayer.LibVLCVideoFormatCb formatCb;
+    readonly MediaPlayer.LibVLCVideoCleanupCb cleanupCb;
+    readonly MediaPlayer.LibVLCVideoLockCb lockCb;
+    readonly MediaPlayer.LibVLCVideoDisplayCb displayCb;
+    readonly MediaPlayer.LibVLCAudioPlayCb playCb;
+    readonly MediaPlayer.LibVLCAudioPauseCb pauseCb;
+    readonly MediaPlayer.LibVLCAudioResumeCb resumeCb;
+    readonly MediaPlayer.LibVLCAudioFlushCb flushCb;
+    readonly MediaPlayer.LibVLCAudioDrainCb drainCb;
+
+    /// <summary>Called on libVLC's audio thread with interleaved stereo samples.</summary>
+    public event Action<short[]>? Sound;
+
+    /// <summary>Called when the picture's stored size or its display aspect may have changed.</summary>
+    public event Action? ShapeChanged;
+
+    public Vlc(Settings settings)
+    {
+        // LibVLCSharp looks for "libvlc.so", which only Debian's -dev package has: point it at libvlc.so.5.
+        NativeLibrary.SetDllImportResolver(typeof(Core).Assembly, (name, assembly, path) =>
+            name == "libvlc" && NativeLibrary.TryLoad("libvlc.so.5", assembly, path, out var handle) ? handle : IntPtr.Zero);
+        Core.Initialize();
+        libVlc = new LibVLC(settings.VlcOptions);
+        libVlc.Log += (_, e) =>
+        {
+            if (e.Level >= (Environment.GetEnvironmentVariable("VLC_LOG") == "debug" ? LogLevel.Debug : LogLevel.Warning))
+            {
+                Console.WriteLine($"[vlc] {e.Module}: {e.Message}");
+            }
+        };
+        player = new MediaPlayer(libVlc);
+
+        formatCb = Format;
+        cleanupCb = (ref IntPtr _) => { };
+        lockCb = Lock;
+        displayCb = Display;
+        player.SetVideoFormatCallbacks(formatCb, cleanupCb);
+        player.SetVideoCallbacks(lockCb, null, displayCb);
+
+        playCb = PlaySound;
+        pauseCb = (_, _) => { };
+        resumeCb = (_, _) => { };
+        flushCb = (_, _) => { };
+        drainCb = _ => { };
+        player.SetAudioFormat("S16N", 48000, 2);
+        player.SetAudioCallbacks(playCb, pauseCb, resumeCb, flushCb, drainCb);
+
+        // A DVD makes a new video stream for each part (menus, each title); each may have its own aspect.
+        player.ESSelected += (_, e) =>
+        {
+            if (e.Type == TrackType.Video)
+            {
+                ShapeChanged?.Invoke();
+            }
+        };
+    }
+
+    public MediaPlayer Player => player;
+
+    public LibVLC LibVlc => libVlc;
+
+    public void Open(string mrl, IEnumerable<string> options)
+    {
+        Clear();
+        using var media = new Media(libVlc, mrl, FromType.FromLocation);
+        foreach (var option in options)
+        {
+            media.AddOption(option);
+        }
+
+        player.Play(media);
+    }
+
+    public void Close()
+    {
+        player.Stop();
+        Clear();
+    }
+
+    void Clear()
+    {
+        lock (gate)
+        {
+            latest = -1;
+        }
+
+        ShapeChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// The latest picture, or null before the first one (or with no video: audio CDs). It stays valid until
+    /// the next call: libVLC does not write into it meanwhile.
+    /// </summary>
+    public (byte[]? Pixels, int Width, int Height) Take()
+    {
+        lock (gate)
+        {
+            inUse = latest;
+            return latest < 0 ? (null, 0, 0) : (pool[latest], width, height);
+        }
+    }
+
+    /// <summary>
+    /// Display aspect (width / height) of the current video stream, from its sample aspect ratio: a DVD stores
+    /// 720x480 or 720x576 with non-square pixels, flagged 4:3 or 16:9. 0 when libVLC does not know yet.
+    /// </summary>
+    public double DisplayAspect()
+    {
+        var media = player.Media;
+        if (media is null)
+        {
+            return 0;
+        }
+
+        var selected = player.VideoTrack;
+        MediaTrack? best = null;
+        foreach (var track in media.Tracks)
+        {
+            if (track.TrackType != TrackType.Video || track.Data.Video.SarDen == 0 || track.Data.Video.Height == 0)
+            {
+                continue;
+            }
+
+            if (track.Id == selected)
+            {
+                best = track;
+                break;
+            }
+
+            if (best is null || track.Id > best.Value.Id)
+            {
+                best = track; // the newest stream, when the selected one is not listed
+            }
+        }
+
+        if (best is not { } t)
+        {
+            return 0;
+        }
+
+        var v = t.Data.Video;
+        return (double)v.Width * v.SarNum / (v.Height * v.SarDen);
+    }
+
+    uint Format(ref IntPtr opaque, IntPtr chroma, ref uint w, ref uint h, ref uint pitches, ref uint lines)
+    {
+        Marshal.Copy(Encoding.ASCII.GetBytes("RV32"), 0, chroma, 4);
+        lock (gate)
+        {
+            width = (int)w;
+            height = (int)h;
+            if (buffer != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+
+            buffer = Marshal.AllocHGlobal(width * height * 4);
+            latest = -1;
+            for (var i = 0; i < pool.Length; i++)
+            {
+                pool[i] = null;
+            }
+        }
+
+        pitches = w * 4;
+        lines = h;
+        ShapeChanged?.Invoke();
+        return 1;
+    }
+
+    IntPtr Lock(IntPtr opaque, IntPtr planes)
+    {
+        Marshal.WriteIntPtr(planes, buffer);
+        return IntPtr.Zero;
+    }
+
+    void Display(IntPtr opaque, IntPtr picture)
+    {
+        lock (gate)
+        {
+            var slot = 0;
+            while (slot == latest || slot == inUse)
+            {
+                slot++;
+            }
+
+            var size = width * height * 4;
+            if (pool[slot] is not { } target || target.Length != size)
+            {
+                pool[slot] = target = new byte[size];
+            }
+
+            Marshal.Copy(buffer, target, 0, size);
+            latest = slot;
+        }
+    }
+
+    void PlaySound(IntPtr data, IntPtr samples, uint count, long pts)
+    {
+        var pcm = new short[count * 2];
+        Marshal.Copy(samples, pcm, 0, pcm.Length);
+        Sound?.Invoke(pcm);
+    }
+
+    public void Dispose()
+    {
+        player.Stop();
+        player.Dispose();
+        libVlc.Dispose();
+    }
+}

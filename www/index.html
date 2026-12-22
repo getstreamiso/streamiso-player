@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StreamISO</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  ::-webkit-scrollbar { display: none; }
+  video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; outline: none; background: #000; }
+  /* Shown while the browser blocks sound; a click anywhere turns it on. */
+  #play { display: none; position: absolute; left: 50%; top: 50%; width: 96px; height: 96px; margin: -48px 0 0 -48px;
+          border: 0; border-radius: 50%; background: rgba(0, 0, 0, .6); cursor: pointer; }
+  #play:after { content: ""; position: absolute; left: 38px; top: 28px; border-style: solid;
+                border-width: 20px 0 20px 32px; border-color: transparent transparent transparent #fff; }
+  body.blocked #play { display: block; }
+</style>
+</head>
+<body>
+<video id="v" autoplay playsinline tabindex="0"></video>
+<button id="play" type="button" aria-label="Play with sound"></button>
+<script>
+// The stream page of StreamISO's player. The catalog opens it in an iframe (/?usr=...&pwd=...&cast=1), as it
+// opened Neko's page before, and this script speaks the postMessage bridge the catalog's player page expects:
+//   to the parent:   {streamiso: true, type: "video-ready" | "audio-state" (ok) | "activity" | "key" (action)}
+//   from the parent: {streamiso: true, type: "start"}: the big start button was clicked (sound is allowed now)
+// The picture and sound come over WebRTC from the player (one POST with the offer, the answer back); the
+// remote's arrows and OK go back on a data channel, straight to libVLC.
+// Plain ES5 with no library: TV browsers are old (Tizen 5.5 is Chromium 69 and parses nothing newer).
+(function () {
+  "use strict";
+  var video = document.getElementById("v");
+  var embedded = window.parent !== window;
+
+  function param(name) {
+    var m = new RegExp("[?&]" + name + "=([^&]*)").exec(location.search);
+    return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : "";
+  }
+  var password = param("pwd");
+
+  function send(msg) {
+    if (!embedded) return;
+    msg.streamiso = true;
+    try { window.parent.postMessage(msg, "*"); } catch (e) { /* ignore */ }
+  }
+
+  // ------------------------------------------------------------------ connection
+  var pc = null, channel = null, retry = null;
+
+  function reconnect(delay) {
+    if (retry) return;
+    retry = setTimeout(function () { retry = null; connect(); }, delay);
+  }
+
+  function connect() {
+    if (pc) { try { pc.close(); } catch (e) { /* ignore */ } }
+    channel = null;
+    var conn;
+    try {
+      conn = new RTCPeerConnection({ iceServers: [] });
+    } catch (e) {
+      return; // no WebRTC here: the catalog uses HLS for such TVs
+    }
+    pc = conn;
+    channel = conn.createDataChannel("remote");
+
+    var stream = null;
+    function attach(s) {
+      if (video.srcObject !== s) { video.srcObject = s; play(); }
+    }
+    if ("ontrack" in conn) {
+      conn.ontrack = function (e) {
+        if (e.streams && e.streams[0]) { attach(e.streams[0]); return; }
+        if (!stream) stream = new MediaStream();
+        stream.addTrack(e.track);
+        attach(stream);
+      };
+    } else {
+      conn.onaddstream = function (e) { attach(e.stream); };
+    }
+
+    conn.oniceconnectionstatechange = function () {
+      if (pc !== conn) return;
+      var s = conn.iceConnectionState;
+      if (s === "failed" || s === "closed") reconnect(1500);
+      else if (s === "disconnected") reconnect(4000);
+    };
+
+    // Both directions are only received; the legacy options work in Plan B and in Unified Plan browsers.
+    conn.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true }).then(function (offer) {
+      return conn.setLocalDescription(offer);
+    }).then(function () {
+      return gathered(conn);
+    }).then(function () {
+      return post("api/webrtc/offer", { sdp: conn.localDescription.sdp, password: password, host: location.hostname });
+    }).then(function (answer) {
+      if (pc !== conn) return null;
+      return conn.setRemoteDescription({ type: "answer", sdp: answer.sdp });
+    }).then(null, function (err) {
+      if (window.console) console.log("streamiso: " + err);
+      if (pc === conn) reconnect(3000);
+    });
+  }
+
+  // The answer is sent once with every candidate in it: wait for the browser to list its own (2 s at most).
+  function gathered(conn) {
+    return new Promise(function (resolve) {
+      if (conn.iceGatheringState === "complete") { resolve(); return; }
+      var done = false;
+      function finish() { if (!done) { done = true; resolve(); } }
+      conn.onicecandidate = function (e) { if (!e.candidate) finish(); };
+      conn.onicegatheringstatechange = function () { if (conn.iceGatheringState === "complete") finish(); };
+      setTimeout(finish, 2000);
+    });
+  }
+
+  function post(url, body) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", url, true);
+      xhr.setRequestHeader("Content-Type", "application/json");
+      xhr.onload = function () {
+        if (xhr.status === 200) {
+          try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject(e); }
+        } else {
+          reject(new Error("offer answered " + xhr.status));
+        }
+      };
+      xhr.onerror = function () { reject(new Error("offer failed")); };
+      xhr.send(JSON.stringify(body));
+    });
+  }
+
+  // ------------------------------------------------------------------ picture and sound
+  // Sound first; if the browser blocks autoplay with sound, the picture plays muted and the parent's start
+  // button (a real click) turns the sound on.
+  function play() {
+    video.muted = false;
+    var p = video.play();
+    if (p && p.then) {
+      p.then(null, function () {
+        video.muted = true;
+        var q = video.play();
+        if (q && q.then) q.then(null, function () { /* ignore */ });
+      });
+    }
+  }
+
+  var reported = false;
+  function videoReady() {
+    if (reported) return;
+    reported = true;
+    send({ type: "video-ready" });
+    focusVideo();
+  }
+  video.addEventListener("loadeddata", videoReady);
+  video.addEventListener("playing", videoReady);
+
+  var lastOk = null;
+  setInterval(function () {
+    var ok = !video.paused && !video.muted;
+    if (ok !== lastOk) {
+      lastOk = ok;
+      document.body.className = ok || !video.srcObject ? "" : "blocked";
+      send({ type: "audio-state", ok: ok });
+    }
+  }, 1000);
+
+  function focusVideo() {
+    try { window.focus(); video.focus(); } catch (e) { /* ignore */ }
+  }
+
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data || e.data.streamiso !== true || e.data.type !== "start") return;
+    focusVideo();
+    video.muted = false;
+    video.volume = 1;
+    var p = video.play();
+    if (p && p.then) p.then(null, function () { /* ignore */ });
+  });
+
+  // ------------------------------------------------------------------ input
+  var lastActivity = 0;
+  function activity() {
+    var now = Date.now();
+    if (now - lastActivity < 150) return;
+    lastActivity = now;
+    send({ type: "activity" });
+  }
+  ["mousemove", "mousedown", "touchstart", "wheel"].forEach(function (name) {
+    window.addEventListener(name, activity, { capture: true, passive: true });
+  });
+  window.addEventListener("contextmenu", function (e) { e.preventDefault(); }, true);
+
+  // When the browser blocked sound, the catalog brings this page forward (audio CDs have nothing else to look
+  // at): any click, tap or key is a user gesture that may turn it on.
+  function unlock() {
+    if (!video.muted && !video.paused) return;
+    video.muted = false;
+    var p = video.play();
+    if (p && p.then) p.then(null, function () { /* ignore */ });
+  }
+  ["click", "touchend", "keydown"].forEach(function (name) {
+    window.addEventListener(name, unlock, true);
+  });
+
+  // Keys the parent handles (TV remotes, media keys; Samsung Tizen and LG webOS key codes).
+  var MEDIA = {
+    MediaPlayPause: "toggle", MediaPlay: "toggle", MediaPause: "toggle", " ": "toggle",
+    MediaTrackNext: "next", MediaTrackPrevious: "prev",
+    MediaFastForward: "forward", MediaRewind: "rewind", MediaStop: "stop",
+    10252: "toggle", 415: "toggle", 19: "toggle",
+    417: "forward", 412: "rewind", 413: "stop", 10009: "back", 461: "back"
+  };
+  var BACK = { BrowserBack: 1, GoBack: 1 };
+  // Menu keys go straight to libVLC on the data channel; while it is not open, through the catalog.
+  var NAV = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "activate",
+              Up: "up", Down: "down", Left: "left", Right: "right",
+              38: "up", 40: "down", 37: "left", 39: "right", 13: "activate" };
+
+  window.addEventListener("keydown", function (e) {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    var action = MEDIA[e.key] || MEDIA[e.keyCode] || (BACK[e.key] ? "back" : null);
+    var nav = NAV[e.key] || NAV[e.keyCode];
+    if (action) {
+      e.preventDefault();
+      send({ type: "key", action: action });
+    } else if (nav) {
+      e.preventDefault();
+      activity();
+      if (channel && channel.readyState === "open") channel.send(nav);
+      else send({ type: "key", action: "nav-" + nav });
+    } else {
+      activity();
+    }
+  }, true);
+
+  connect();
+})();
+</script>
+</body>
+</html>
