@@ -1,0 +1,76 @@
+# Builds the image on every pull request. A push to master publishes ghcr.io/getstreamiso/streamiso-player:master,
+# and a v* tag publishes that version and latest.
+name: CI
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: streamiso-player:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: The image has what it needs
+        run: |
+          docker run --rm --entrypoint sh streamiso-player:test -c '
+            set -e
+            test -x /app/streamiso-player
+            test -f /app/www/index.html
+            /opt/java/bin/java -version 2>&1 | grep -q "\"11\."
+            ls /usr/share/java/libbluray-j2se-*.jar
+            ! ls /usr/lib/x86_64-linux-gnu/vlc/plugins/codec/libspdif_plugin.so 2>/dev/null'
+
+      - name: The player starts and serves its page
+        run: |
+          docker run -d --name player -p 8080:8080 streamiso-player:test
+          for i in $(seq 1 20); do curl -sf http://localhost:8080/ >/dev/null && break; sleep 1; done
+          curl -sf http://localhost:8080/ | grep -qi '<video' || { docker logs player; exit 1; }
+
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha

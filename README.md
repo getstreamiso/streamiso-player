@@ -1,3 +1,74 @@
-# streamiso-player
+# StreamISO player
 
-StreamISO's player: libVLC with no window, streamed to the browser over WebRTC.
+The player of [StreamISO](https://github.com/getstreamiso/streamiso): it plays the disc the catalog asks for and
+streams it to the browsers. libVLC decodes the disc straight into memory, with no window and no X server, and the
+player encodes and streams it itself:
+
+```
+disc ─ libVLC (dvdnav / libbluray, no window) ─┬─ pictures (BGRX) ─ ffmpeg x264 ─ H.264 ─┬─ WebRTC viewers
+                                               │                                         └─ HLS (on demand)
+                                               └─ sound (PCM) ─ 20 ms clock ─┬─ Opus ─ WebRTC viewers
+                                                                             └─ AAC ─ HLS
+browser ─ data channel: arrows / OK ─> libVLC menu navigation
+```
+
+The disc menu's highlights and the subtitles are already drawn into the pictures libVLC hands over. Each picture goes
+out at the disc's own size with square pixels (a 16:9 NTSC DVD as 854x480), never taller than the size the catalog
+sets (`STREAM_RESOLUTION`, `BLURAY_RESOLUTION`) and never scaled up. Nothing is encoded while nobody watches.
+
+It is written in C# (.NET 10) with [LibVLCSharp](https://code.videolan.org/videolan/LibVLCSharp) and
+[SIPSorcery](https://github.com/sipsorcery-org/sipsorcery), and runs on Debian 13's libVLC and ffmpeg. Its image,
+`ghcr.io/getstreamiso/streamiso-player`, is the `player` service of
+[streamiso-packaging](https://github.com/getstreamiso/streamiso-packaging).
+
+## What the catalog sees
+
+StreamISO used to stream VLC's screen through [Neko](https://github.com/m1k1o/neko). The player kept the interfaces
+the catalog and the apps knew, so they did not change:
+
+| Interface | Where |
+|---|---|
+| `state/current`: the disc to open (ISO, `bluray:`, `cd-s16l:`, `cd-s16b:`, `file:`; empty closes it). Paths only under `/media/`; every disc opens paused; reopened up to 3 times if libVLC fails; Blu-ray track languages written to `/info/bluray-tracks.json` | `src/Launcher.cs` |
+| `state/command`: `popup`, `menu-title`, `menu-<n>` (the menus the remote-control port cannot open) | `src/Launcher.cs` |
+| Port 4212: VLC's rc commands and reply texts, as the catalog's `internal/adapters/vlc` reads them. Closed while no disc is open | `src/Rc.cs` |
+| Port 8080 (`NEKO_PORT` outside): the stream page, `POST /api/webrtc/offer`, and the admin calls of Neko's API the catalog uses (`/api/login`, `/api/room/broadcast[/start,/stop]`, `/api/room/screen`) | `src/Web.cs`, `www/index.html` |
+| UDP 52000-52100: WebRTC media, one even port per viewer, offered on every address of `SERVER_IP` | `src/Broadcaster.cs` |
+
+| File | What it does |
+|---|---|
+| `src/Program.cs` | Puts the pieces together |
+| `src/Settings.cs` | The settings, from the environment |
+| `src/Vlc.cs` | libVLC with memory output: pictures, sound, the display aspect |
+| `src/AudioClock.cs` | A steady 20 ms of sound (silence when there is none), and the volume |
+| `src/VideoEncoder.cs` | ffmpeg with x264, one encoded picture at a time |
+| `src/AudioEncoder.cs` | Opus |
+| `src/Broadcaster.cs` | The frame pump and the WebRTC viewers |
+| `src/Hls.cs` | The plain video for TVs without working WebRTC |
+
+## Known limits
+
+- **Clicks and taps on DVD menu buttons** do nothing: libVLC has no call for a click in a disc menu. The keyboard, the
+  remote and the catalog's menu pad work.
+- **Blu-ray is untested with this player.** BD-J menus (Java 11 is in the image) may not show through libVLC's memory
+  output; VLC drew them only with its OpenGL output. The Blu-ray top menu has no libVLC call: `menu-title` opens the
+  pop-up menu instead.
+- **Tizen 5.5 TVs** (such as the TU7020): the app spoke Neko's own websocket protocol on them, because Neko's page needed
+  a newer browser. The stream page is plain ES5, so the app should always embed it instead; that change belongs to
+  streamiso-tizen.
+
+## Debugging
+
+`docker logs streamiso-player` shows what was opened and libVLC's warnings. In the service's `environment`,
+`VLC_LOG: debug` prints libVLC's debug log and `HLS_LOG: info` the HLS ffmpeg's.
+
+## Building
+
+Everything builds in Docker; nothing is installed on the machine:
+
+```
+docker build -t streamiso-player .
+```
+
+The image needs the catalog's `state/` folder, the media and the settings of the compose file in
+[streamiso-packaging](https://github.com/getstreamiso/streamiso-packaging). Each push to `master` publishes
+`ghcr.io/getstreamiso/streamiso-player:master`, and each `v*` tag the version's own tag and `latest`.

@@ -1,0 +1,17 @@
+StreamISO player
+Copyright 2026 Rubens (https://github.com/rubinhos)
+
+This product was written with the help of an AI assistant (Claude, by Anthropic),
+under the direction of the copyright holder above.
+
+This product includes or depends on the following third-party software, each under its own terms:
+
+- libVLC, libdvdnav and libbluray (https://www.videolan.org), LGPL 2.1 or later, installed from
+  Debian in the image
+- LibVLCSharp (https://code.videolan.org/videolan/LibVLCSharp), LGPL 2.1 or later
+- SIPSorcery (https://github.com/sipsorcery-org/sipsorcery), BSD 3-Clause with additional terms, and
+  Concentus (https://github.com/lostromb/concentus), BSD 3-Clause, for WebRTC and Opus
+- FFmpeg and x264 (https://ffmpeg.org, https://www.videolan.org/developers/x264.html), GPL 2.0 or later,
+  installed from Debian in the image and run as separate programs
+- OpenJDK 11 from Eclipse Temurin (https://adoptium.net), GPL 2.0 with the Classpath Exception, copied
+  into the image for Blu-ray menus (BD-J)

@@ -1,0 +1,175 @@
+using System.Diagnostics;
+
+namespace StreamIso.Player;
+
+/// <summary>
+/// Encodes pictures to H.264 with ffmpeg (x264 with zero-latency settings) and hands out one
+/// access unit (one encoded picture, Annex B) at a time. The stored picture (720x480 or 720x576) is scaled to
+/// square pixels at its display aspect, so the browser shows it with the right shape.
+/// </summary>
+sealed class VideoEncoder : IDisposable
+{
+    readonly Process ffmpeg;
+    readonly Thread reader;
+
+    /// <summary>Called with each encoded picture.</summary>
+    public event Action<byte[]>? AccessUnit;
+
+    public VideoEncoder(Settings settings, int width, int height, int outWidth, int outHeight)
+    {
+        Width = width;
+        Height = height;
+        OutWidth = outWidth;
+        OutHeight = outHeight;
+        var fps = settings.Fps.ToString();
+        var bitrate = (outHeight > 720 ? settings.BlurayBitrate : settings.Bitrate) + "k";
+        var keyint = (settings.KeyInterval > 0 ? settings.KeyInterval : settings.Fps).ToString();
+
+        var start = new ProcessStartInfo("ffmpeg")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+        };
+
+        foreach (var arg in new[]
+        {
+            "-hide_banner", "-loglevel", "error",
+            "-f", "rawvideo", "-pix_fmt", "bgra", "-s", $"{width}x{height}", "-r", fps, "-i", "pipe:0",
+            "-vf", $"scale={outWidth}:{outHeight}:flags=bicubic,setsar=1,format=yuv420p",
+            // x264's "baseline" is what WebRTC calls constrained baseline (42e0xx), which every browser decodes.
+            "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", settings.Profile,
+            "-threads", settings.Threads.ToString(),
+            // A keyframe every second with its SPS/PPS, so a viewer who joins late starts within a second.
+            // AUD NAL units mark where each picture starts.
+            "-g", keyint, "-x264-params", "repeat-headers=1:aud=1:scenecut=0",
+            "-b:v", bitrate, "-maxrate", bitrate, "-bufsize", bitrate,
+            "-f", "h264", "pipe:1",
+        })
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        ffmpeg = Process.Start(start) ?? throw new InvalidOperationException("ffmpeg did not start");
+        reader = new Thread(ReadAccessUnits) { IsBackground = true, Name = "h264-reader" };
+        reader.Start();
+        Console.WriteLine($"encoder: {width}x{height} -> {outWidth}x{outHeight} H.264 {bitrate} at {fps} fps");
+    }
+
+    public int Width { get; }
+
+    public int Height { get; }
+
+    public int OutWidth { get; }
+
+    public int OutHeight { get; }
+
+    public bool Write(byte[] bgra)
+    {
+        if (bgra.Length != Width * Height * 4 || ffmpeg.HasExited)
+        {
+            return false;
+        }
+
+        try
+        {
+            ffmpeg.StandardInput.BaseStream.Write(bgra);
+            ffmpeg.StandardInput.BaseStream.Flush();
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    // Splits the Annex B byte stream at access unit delimiters (NAL type 9). Each unit is passed on, without
+    // its delimiter, as soon as the next one starts.
+    void ReadAccessUnits()
+    {
+        var stream = ffmpeg.StandardOutput.BaseStream;
+        var pending = new List<byte>(256 * 1024);
+        var chunk = new byte[64 * 1024];
+        var scanFrom = 0;
+        var unitStart = -1;
+        int read;
+        try
+        {
+            while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+            {
+                pending.AddRange(chunk.AsSpan(0, read));
+                var data = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(pending);
+                for (var i = scanFrom; i + 3 < data.Length; i++)
+                {
+                    if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1 || (data[i + 3] & 0x1F) != 9)
+                    {
+                        continue;
+                    }
+
+                    var codeStart = i > 0 && data[i - 1] == 0 ? i - 1 : i; // 4-byte start code
+                    if (unitStart >= 0)
+                    {
+                        AccessUnit?.Invoke(SkipDelimiter(data[unitStart..codeStart].ToArray()));
+                    }
+
+                    unitStart = codeStart;
+                    i += 3;
+                }
+
+                if (unitStart > 0)
+                {
+                    pending.RemoveRange(0, unitStart);
+                    unitStart = 0;
+                }
+
+                scanFrom = Math.Max(unitStart + 4, pending.Count - 3);
+            }
+        }
+        catch (IOException)
+        {
+        }
+
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+
+        try
+        {
+            Console.WriteLine($"encoder: ffmpeg stopped (exit code {(ffmpeg.WaitForExit(1000) ? ffmpeg.ExitCode : -1)})");
+        }
+        catch (InvalidOperationException)
+        {
+            // disposed: replaced by a new encoder
+        }
+    }
+
+    // The unit begins with its AUD (start code + 2 bytes); the packetizer does not need it.
+    static byte[] SkipDelimiter(byte[] unit)
+    {
+        var next = (unit[2] == 1 ? 3 : 4) + 2;
+        return next < unit.Length ? unit[next..] : unit;
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            ffmpeg.StandardInput.Close();
+            if (!ffmpeg.WaitForExit(2000))
+            {
+                ffmpeg.Kill();
+            }
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        catch (IOException)
+        {
+        }
+
+        ffmpeg.Dispose();
+    }
+}
