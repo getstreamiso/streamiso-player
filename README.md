@@ -31,7 +31,12 @@ Neko's WebSocket, and now posts its offer to `POST /api/webrtc/offer` first:
 |---|---|
 | `state/current`: the disc to open (ISO, `bluray:`, `cd-s16l:`, `cd-s16b:`, `file:`; empty closes it). Paths only under `/media/`; every disc opens paused; reopened up to 3 times if libVLC fails; Blu-ray track languages written to `/info/bluray-tracks.json` | `src/Launcher.cs` |
 | `state/command`: `popup`, `menu-title`, `menu-<n>` (the menus the remote-control port cannot open) | `src/Launcher.cs` |
+<<<<<<< HEAD
 | Port 4212: VLC's rc commands and reply texts, as the catalog's `internal/adapters/vlc` reads them. Closed while no disc is open | `src/Rc.cs` |
+=======
+| `state/settings.json`: frames per second, bit rates, encoder threads, key frames, H.264 profile, deinterlacing and the DVD languages, written by the catalog from its settings screen. Read before each disc; libVLC starts again when the deinterlacing or a language changed. Without the file, the environment variables of the same names (`STREAM_FPS`, ...) | `src/Launcher.cs`, `src/Tuning.cs` |
+| Port 4212: VLC's rc commands and reply texts, as `catalog/internal/adapters/vlc` reads them. Closed while no disc is open | `src/Rc.cs` |
+>>>>>>> Player README: the settings file the catalog writes
 | Port 8080 (`NEKO_PORT` outside): the stream page, `POST /api/webrtc/offer` (open to any origin, for the TV apps' own client), and the admin calls of Neko's API the catalog uses (`/api/login`, `/api/room/broadcast[/start,/stop]`, `/api/room/screen`) | `src/Web.cs`, `www/index.html` |
 | UDP 52000-52100: WebRTC media, one even port per viewer, offered on every address of `SERVER_IP` | `src/Broadcaster.cs` |
 
@@ -39,6 +44,7 @@ Neko's WebSocket, and now posts its offer to `POST /api/webrtc/offer` first:
 |---|---|
 | `src/Program.cs` | Puts the pieces together |
 | `src/Settings.cs` | The settings, from the environment |
+| `src/Tuning.cs` | The stream and DVD settings, from `state/settings.json`, each checked |
 | `src/Vlc.cs` | libVLC with memory output: pictures, sound, the display aspect |
 | `src/AudioClock.cs` | A steady 20 ms of sound (silence when there is none), each sample at its time, so it keeps with the picture; and the volume |
 | `src/VideoEncoder.cs` | ffmpeg with x264, one encoded picture at a time |
