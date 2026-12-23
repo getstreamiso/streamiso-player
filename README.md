@@ -24,14 +24,15 @@ It is written in C# (.NET 10) with [LibVLCSharp](https://code.videolan.org/video
 ## What the catalog sees
 
 StreamISO used to stream VLC's screen through [Neko](https://github.com/m1k1o/neko). The player kept the interfaces
-the catalog and the apps knew, so they did not change:
+the catalog knew, so it did not change. The TV apps' own client (for engines too old for the stream page) spoke
+Neko's WebSocket, and now posts its offer to `POST /api/webrtc/offer` first:
 
 | Interface | Where |
 |---|---|
 | `state/current`: the disc to open (ISO, `bluray:`, `cd-s16l:`, `cd-s16b:`, `file:`; empty closes it). Paths only under `/media/`; every disc opens paused; reopened up to 3 times if libVLC fails; Blu-ray track languages written to `/info/bluray-tracks.json` | `src/Launcher.cs` |
 | `state/command`: `popup`, `menu-title`, `menu-<n>` (the menus the remote-control port cannot open) | `src/Launcher.cs` |
 | Port 4212: VLC's rc commands and reply texts, as the catalog's `internal/adapters/vlc` reads them. Closed while no disc is open | `src/Rc.cs` |
-| Port 8080 (`NEKO_PORT` outside): the stream page, `POST /api/webrtc/offer`, and the admin calls of Neko's API the catalog uses (`/api/login`, `/api/room/broadcast[/start,/stop]`, `/api/room/screen`) | `src/Web.cs`, `www/index.html` |
+| Port 8080 (`NEKO_PORT` outside): the stream page, `POST /api/webrtc/offer` (open to any origin, for the TV apps' own client), and the admin calls of Neko's API the catalog uses (`/api/login`, `/api/room/broadcast[/start,/stop]`, `/api/room/screen`) | `src/Web.cs`, `www/index.html` |
 | UDP 52000-52100: WebRTC media, one even port per viewer, offered on every address of `SERVER_IP` | `src/Broadcaster.cs` |
 
 | File | What it does |
@@ -39,7 +40,7 @@ the catalog and the apps knew, so they did not change:
 | `src/Program.cs` | Puts the pieces together |
 | `src/Settings.cs` | The settings, from the environment |
 | `src/Vlc.cs` | libVLC with memory output: pictures, sound, the display aspect |
-| `src/AudioClock.cs` | A steady 20 ms of sound (silence when there is none), and the volume |
+| `src/AudioClock.cs` | A steady 20 ms of sound (silence when there is none), each sample at its time, so it keeps with the picture; and the volume |
 | `src/VideoEncoder.cs` | ffmpeg with x264, one encoded picture at a time |
 | `src/AudioEncoder.cs` | Opus |
 | `src/Broadcaster.cs` | The frame pump and the WebRTC viewers |

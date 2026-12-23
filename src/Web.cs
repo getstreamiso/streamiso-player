@@ -12,7 +12,8 @@ namespace StreamIso.Player;
 ///   GET  /                      the stream page (www/index.html), opened in the catalog's iframe as
 ///                               /?usr=...&amp;pwd=...&amp;cast=1; it speaks the postMessage bridge
 ///                               the player page expects (docs/API.md, "The video stream")
-///   POST /api/webrtc/offer      {sdp, password, host} -> {sdp}: one WebRTC viewer
+///   POST /api/webrtc/offer      {sdp, password, host} -> {sdp}: one WebRTC viewer. Open to any origin
+///                               (CORS), for the TV apps' own client
 /// and the admin calls the catalog uses (catalog/internal/adapters/playerapi), as Neko's API had them:
 ///   POST /api/login             {username, password} -> {token}, with NEKO_ADMIN_PASSWORD
 ///   GET  /api/room/broadcast    {is_active, url}; POST .../start, .../stop: HLS in HLS_DIR
@@ -62,10 +63,22 @@ sealed class Web
         var req = ctx.Request;
         try
         {
+            if (req.Url!.AbsolutePath == "/api/webrtc/offer")
+            {
+                // The TV apps run from a packaged page (origin "null") and post the offer themselves. The
+                // viewer password guards it, as it guards the stream page anyone on the network can open.
+                ctx.Response.Headers["Access-Control-Allow-Origin"] = "*";
+            }
+
             switch (req.HttpMethod, req.Url!.AbsolutePath)
             {
                 case ("GET", "/") or ("GET", "/index.html"):
                     await File(ctx, "index.html", "text/html; charset=utf-8");
+                    break;
+                case ("OPTIONS", "/api/webrtc/offer"):
+                    ctx.Response.Headers["Access-Control-Allow-Methods"] = "POST";
+                    ctx.Response.Headers["Access-Control-Allow-Headers"] = "Content-Type";
+                    await Reply(ctx, 204, null);
                     break;
                 case ("POST", "/api/webrtc/offer"):
                     await Offer(ctx);
