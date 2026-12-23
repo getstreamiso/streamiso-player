@@ -11,9 +11,10 @@ namespace StreamIso.Player;
 /// </summary>
 sealed class Vlc : IDisposable
 {
-    readonly LibVLC libVlc;
-    readonly MediaPlayer player;
+    LibVLC libVlc;
+    MediaPlayer player;
     readonly object gate = new();
+    readonly object rebuildGate = new(); // the pump asks the player about the picture while it may be rebuilt
     IntPtr buffer;
     int width, height;
 
@@ -50,13 +51,48 @@ sealed class Vlc : IDisposable
     /// <summary>Called when the picture's stored size or its display aspect may have changed.</summary>
     public event Action? ShapeChanged;
 
+    /// <summary>libVLC could not go on playing the disc.</summary>
+    public event Action? Failed;
+
     public Vlc(Settings settings)
     {
         // LibVLCSharp looks for "libvlc.so", which only Debian's -dev package has: point it at libvlc.so.5.
         NativeLibrary.SetDllImportResolver(typeof(Core).Assembly, (name, assembly, path) =>
             name == "libvlc" && NativeLibrary.TryLoad("libvlc.so.5", assembly, path, out var handle) ? handle : IntPtr.Zero);
         Core.Initialize();
-        libVlc = new LibVLC(settings.VlcOptions);
+
+        formatCb = Format;
+        cleanupCb = (ref IntPtr _) => { };
+        lockCb = Lock;
+        displayCb = Display;
+        playCb = PlaySound;
+        pauseCb = (_, _) => SoundPaused?.Invoke();
+        resumeCb = (_, _) => SoundResumed?.Invoke();
+        flushCb = (_, _) => SoundFlushed?.Invoke();
+        drainCb = _ => { };
+        (libVlc, player) = Build(settings.VlcOptions());
+    }
+
+    /// <summary>
+    /// Starts libVLC again with other options (the deinterlacing and the DVD languages, which libVLC takes only
+    /// when it starts). Only with no disc open.
+    /// </summary>
+    public void Rebuild(string[] options)
+    {
+        lock (rebuildGate)
+        {
+            player.Stop();
+            player.Dispose();
+            libVlc.Dispose();
+            (libVlc, player) = Build(options);
+        }
+
+        Clear();
+    }
+
+    (LibVLC, MediaPlayer) Build(string[] options)
+    {
+        var libVlc = new LibVLC(options);
         libVlc.Log += (_, e) =>
         {
             if (e.Level >= (Environment.GetEnvironmentVariable("VLC_LOG") == "debug" ? LogLevel.Debug : LogLevel.Warning))
@@ -64,20 +100,9 @@ sealed class Vlc : IDisposable
                 Console.WriteLine($"[vlc] {e.Module}: {e.Message}");
             }
         };
-        player = new MediaPlayer(libVlc);
-
-        formatCb = Format;
-        cleanupCb = (ref IntPtr _) => { };
-        lockCb = Lock;
-        displayCb = Display;
+        var player = new MediaPlayer(libVlc);
         player.SetVideoFormatCallbacks(formatCb, cleanupCb);
         player.SetVideoCallbacks(lockCb, null, displayCb);
-
-        playCb = PlaySound;
-        pauseCb = (_, _) => SoundPaused?.Invoke();
-        resumeCb = (_, _) => SoundResumed?.Invoke();
-        flushCb = (_, _) => SoundFlushed?.Invoke();
-        drainCb = _ => { };
         player.SetAudioFormat("S16N", 48000, 2);
         player.SetAudioCallbacks(playCb, pauseCb, resumeCb, flushCb, drainCb);
 
@@ -89,6 +114,8 @@ sealed class Vlc : IDisposable
                 ShapeChanged?.Invoke();
             }
         };
+        player.EncounteredError += (_, _) => Failed?.Invoke();
+        return (libVlc, player);
     }
 
     public MediaPlayer Player => player;
@@ -141,6 +168,14 @@ sealed class Vlc : IDisposable
     /// 720x480 or 720x576 with non-square pixels, flagged 4:3 or 16:9. 0 when libVLC does not know yet.
     /// </summary>
     public double DisplayAspect()
+    {
+        lock (rebuildGate)
+        {
+            return DisplayAspectOf(player);
+        }
+    }
+
+    static double DisplayAspectOf(MediaPlayer player)
     {
         var media = player.Media;
         if (media is null)

@@ -37,7 +37,7 @@ sealed class Launcher
         this.vlc = vlc;
         this.audio = audio;
         commandFile = Path.Combine(Path.GetDirectoryName(settings.StateFile) ?? ".", "command");
-        vlc.Player.EncounteredError += (_, _) => failed = true;
+        vlc.Failed += () => failed = true;
     }
 
     /// <summary>A disc is open (the rc port answers).</summary>
@@ -146,6 +146,7 @@ sealed class Launcher
             return;
         }
 
+        ApplyTuning();
         Log.Write($"opening ({mode}): {target}");
         // A plain name for VLC's MRL: the real path may hold any character.
         var ext = Regex.Replace(Path.GetExtension(target).TrimStart('.'), "[^A-Za-z0-9]", "");
@@ -179,6 +180,25 @@ sealed class Launcher
         vlc.Open(mrl, options);
         IsOpen = true;
         opened = DateTime.UtcNow;
+    }
+
+    // Takes the settings in the catalog's file, if they changed since the last disc. libVLC starts again when
+    // the options it takes only at its start changed; the stream takes the others with its next picture.
+    void ApplyTuning()
+    {
+        var old = settings.Tuning;
+        var tuning = Tuning.Read(settings.TuningFile, old);
+        if (tuning == old)
+        {
+            return;
+        }
+
+        settings.Tuning = tuning;
+        Log.Write("settings: " + tuning);
+        if (!tuning.VlcOptions().SequenceEqual(old.VlcOptions()))
+        {
+            vlc.Rebuild(settings.VlcOptions());
+        }
     }
 
     void Command(string command)

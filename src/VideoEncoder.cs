@@ -15,15 +15,16 @@ sealed class VideoEncoder : IDisposable
     /// <summary>Called with each encoded picture.</summary>
     public event Action<byte[]>? AccessUnit;
 
-    public VideoEncoder(Settings settings, int width, int height, int outWidth, int outHeight)
+    public VideoEncoder(Tuning tuning, int width, int height, int outWidth, int outHeight)
     {
         Width = width;
         Height = height;
         OutWidth = outWidth;
         OutHeight = outHeight;
-        var fps = settings.Fps.ToString();
-        var bitrate = (outHeight > 720 ? settings.BlurayBitrate : settings.Bitrate) + "k";
-        var keyint = (settings.KeyInterval > 0 ? settings.KeyInterval : settings.Fps).ToString();
+        Tuning = tuning;
+        var fps = tuning.Fps.ToString();
+        var bitrate = (outHeight > 720 ? tuning.BlurayBitrate : tuning.Bitrate) + "k";
+        var keyint = (tuning.KeyInterval > 0 ? tuning.KeyInterval : tuning.Fps).ToString();
 
         var start = new ProcessStartInfo("ffmpeg")
         {
@@ -38,8 +39,8 @@ sealed class VideoEncoder : IDisposable
             "-f", "rawvideo", "-pix_fmt", "bgra", "-s", $"{width}x{height}", "-r", fps, "-i", "pipe:0",
             "-vf", $"scale={outWidth}:{outHeight}:flags=bicubic,setsar=1,format=yuv420p",
             // x264's "baseline" is what WebRTC calls constrained baseline (42e0xx), which every browser decodes.
-            "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", settings.Profile,
-            "-threads", settings.Threads.ToString(),
+            "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", tuning.Profile,
+            "-threads", tuning.Threads.ToString(),
             // A keyframe every second with its SPS/PPS, so a viewer who joins late starts within a second.
             // AUD NAL units mark where each picture starts.
             "-g", keyint, "-x264-params", "repeat-headers=1:aud=1:scenecut=0",
@@ -63,6 +64,9 @@ sealed class VideoEncoder : IDisposable
     public int OutWidth { get; }
 
     public int OutHeight { get; }
+
+    /// <summary>The settings it encodes with: another disc may bring other ones.</summary>
+    public Tuning Tuning { get; }
 
     public bool Write(byte[] bgra)
     {

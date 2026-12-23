@@ -53,7 +53,7 @@ stream.Start(stop.Token);
 launcher.Start(stop.Token);
 rc.Start(stop.Token);
 web.Start(stop.Token);
-Log.Write($"ready: {settings.Fps} fps, screen {settings.ScreenWidth}x{settings.ScreenHeight}, "
+Log.Write($"ready: {settings.Tuning.Fps} fps, screen {settings.ScreenWidth}x{settings.ScreenHeight}, "
     + $"WebRTC on UDP {settings.RtcPortFirst}-{settings.RtcPortLast} at {string.Join(", ", settings.ServerIps)}");
 
 try

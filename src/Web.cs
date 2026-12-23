@@ -146,7 +146,7 @@ sealed class Web
                 await Reply(ctx, stream.Hls.Stop() ? 204 : 422, null);
                 break;
             case ("GET", "screen"):
-                await Reply(ctx, 200, new { width = stream.Screen.Width, height = stream.Screen.Height, rate = settings.Fps });
+                await Reply(ctx, 200, new { width = stream.Screen.Width, height = stream.Screen.Height, rate = settings.Tuning.Fps });
                 break;
             case ("POST", "screen"):
                 var size = await Body<ScreenSize>(ctx);
@@ -158,7 +158,7 @@ sealed class Web
 
                 stream.Screen = (size.Width, size.Height);
                 Log.Write($"screen {size.Width}x{size.Height}");
-                await Reply(ctx, 200, new { width = size.Width, height = size.Height, rate = settings.Fps });
+                await Reply(ctx, 200, new { width = size.Width, height = size.Height, rate = settings.Tuning.Fps });
                 break;
             default:
                 await Reply(ctx, 404, new { message = "not found" });

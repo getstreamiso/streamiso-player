@@ -54,7 +54,7 @@ sealed class Hls
                 "-hide_banner", "-loglevel", Environment.GetEnvironmentVariable("HLS_LOG") ?? "error",
                 // Little probing: the catalog waits for two segments, and the stream holds no surprises.
                 "-fflags", "nobuffer", "-probesize", "32768", "-analyzeduration", "0", "-use_wallclock_as_timestamps", "1",
-                "-f", "h264", "-framerate", settings.Fps.ToString(), "-i", "pipe:0",
+                "-f", "h264", "-framerate", settings.Tuning.Fps.ToString(), "-i", "pipe:0",
                 "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", fifo,
                 "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
                 "-f", "hls", "-hls_time", "1", "-hls_list_size", "4", "-hls_flags", "delete_segments+omit_endlist",
@@ -66,7 +66,7 @@ sealed class Hls
             }
 
             var process = Process.Start(start) ?? throw new InvalidOperationException("ffmpeg did not start");
-            var video = new BlockingCollection<byte[]>(new ConcurrentQueue<byte[]>(), settings.Fps * 4);
+            var video = new BlockingCollection<byte[]>(new ConcurrentQueue<byte[]>(), settings.Tuning.Fps * 4);
             var audio = new BlockingCollection<short[]>(new ConcurrentQueue<short[]>(), 200);
             ffmpeg = process;
             videoQueue = video;
