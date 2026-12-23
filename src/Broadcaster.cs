@@ -77,12 +77,13 @@ sealed class Broadcaster
     void Pump(CancellationToken stop)
     {
         var clock = Stopwatch.StartNew();
-        var period = TimeSpan.FromSeconds(1.0 / settings.Fps);
         var next = clock.Elapsed;
         var tick = 0;
         byte[]? black = null;
         while (!stop.IsCancellationRequested)
         {
+            var tuning = settings.Tuning;
+            var period = TimeSpan.FromSeconds(1.0 / tuning.Fps);
             next += period;
             var wait = next - clock.Elapsed;
             if (wait > TimeSpan.Zero)
@@ -116,7 +117,7 @@ sealed class Broadcaster
             }
 
             // The aspect can arrive after the first pictures: look again now and then.
-            if (reshape || ++tick % settings.Fps == 0 || video is null || keyframeWanted)
+            if (reshape || ++tick % tuning.Fps == 0 || video is null || keyframeWanted || video.Tuning != tuning)
             {
                 reshape = false;
                 if (aspect == 0)
@@ -126,11 +127,11 @@ sealed class Broadcaster
 
                 var (outWidth, outHeight) = OutputSize(width, height, aspect, Screen.Height);
                 if (keyframeWanted || video is null || video.Width != width || video.Height != height
-                    || video.OutWidth != outWidth || video.OutHeight != outHeight)
+                    || video.OutWidth != outWidth || video.OutHeight != outHeight || video.Tuning != tuning)
                 {
                     keyframeWanted = false;
                     video?.Dispose();
-                    video = new VideoEncoder(settings, width, height, outWidth, outHeight);
+                    video = new VideoEncoder(tuning, width, height, outWidth, outHeight);
                     video.AccessUnit += Send;
                 }
             }
@@ -141,7 +142,7 @@ sealed class Broadcaster
 
     void Send(byte[] unit)
     {
-        var duration = (uint)(90000 / settings.Fps);
+        var duration = (uint)(90000 / settings.Tuning.Fps);
         foreach (var pc in viewers.Keys)
         {
             if (pc.connectionState == RTCPeerConnectionState.connected)

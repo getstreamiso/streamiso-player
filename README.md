@@ -14,7 +14,7 @@ browser ─ data channel: arrows / OK ─> libVLC menu navigation
 
 The disc menu's highlights and the subtitles are already drawn into the pictures libVLC hands over. Each picture goes
 out at the disc's own size with square pixels (a 16:9 NTSC DVD as 854x480), never taller than the size the catalog
-sets (`STREAM_RESOLUTION`, `BLURAY_RESOLUTION`) and never scaled up. Nothing is encoded while nobody watches.
+sets (the stream sizes on the settings screen) and never scaled up. Nothing is encoded while nobody watches.
 
 It is written in C# (.NET 10) with [LibVLCSharp](https://code.videolan.org/videolan/LibVLCSharp) and
 [SIPSorcery](https://github.com/sipsorcery-org/sipsorcery), and runs on Debian 13's libVLC and ffmpeg. Its image,
