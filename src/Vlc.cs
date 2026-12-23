@@ -32,8 +32,20 @@ sealed class Vlc : IDisposable
     readonly MediaPlayer.LibVLCAudioFlushCb flushCb;
     readonly MediaPlayer.LibVLCAudioDrainCb drainCb;
 
-    /// <summary>Called on libVLC's audio thread with interleaved stereo samples.</summary>
-    public event Action<short[]>? Sound;
+    /// <summary>
+    /// Called on libVLC's audio thread with interleaved stereo samples and the time the first one is due, on
+    /// libVLC's clock (<see cref="Clock"/>, microseconds). libVLC hands sound over ahead of that time.
+    /// </summary>
+    public event Action<short[], long>? Sound;
+
+    /// <summary>libVLC paused or resumed the sound, or dropped what it had handed over (a seek).</summary>
+    public event Action? SoundPaused, SoundResumed, SoundFlushed;
+
+    [DllImport("libvlc.so.5", EntryPoint = "libvlc_clock")]
+    static extern long LibVlcClock();
+
+    /// <summary>libVLC's clock, in microseconds: the one its sound timestamps and its picture display use.</summary>
+    public static long Clock() => LibVlcClock();
 
     /// <summary>Called when the picture's stored size or its display aspect may have changed.</summary>
     public event Action? ShapeChanged;
@@ -62,9 +74,9 @@ sealed class Vlc : IDisposable
         player.SetVideoCallbacks(lockCb, null, displayCb);
 
         playCb = PlaySound;
-        pauseCb = (_, _) => { };
-        resumeCb = (_, _) => { };
-        flushCb = (_, _) => { };
+        pauseCb = (_, _) => SoundPaused?.Invoke();
+        resumeCb = (_, _) => SoundResumed?.Invoke();
+        flushCb = (_, _) => SoundFlushed?.Invoke();
         drainCb = _ => { };
         player.SetAudioFormat("S16N", 48000, 2);
         player.SetAudioCallbacks(playCb, pauseCb, resumeCb, flushCb, drainCb);
@@ -223,7 +235,7 @@ sealed class Vlc : IDisposable
     {
         var pcm = new short[count * 2];
         Marshal.Copy(samples, pcm, 0, pcm.Length);
-        Sound?.Invoke(pcm);
+        Sound?.Invoke(pcm, pts);
     }
 
     public void Dispose()
