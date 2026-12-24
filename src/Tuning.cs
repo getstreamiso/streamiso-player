@@ -5,8 +5,8 @@ namespace StreamIso.Player;
 
 /// <summary>
 /// The settings the catalog's settings screen changes: video quality and the DVD options. The catalog writes them
-/// to state/settings.json, and the player reads that file each time it opens a disc. The environment (.env) gives
-/// them only while the file is missing.
+/// to state/settings.json, and the player reads that file each time it opens a disc; until there is one, the
+/// defaults below hold.
 /// </summary>
 sealed record Tuning
 {
@@ -53,25 +53,6 @@ sealed record Tuning
         }
 
         return vlc.ToArray();
-    }
-
-    public static Tuning FromEnvironment()
-    {
-        static string Env(string name) => Environment.GetEnvironmentVariable(name)?.Trim() ?? "";
-        return Checked(new Tuning(), (name, fallback) => name switch
-        {
-            "fps" => Env("STREAM_FPS"),
-            "bitrate" => Env("STREAM_BITRATE"),
-            "bluray_bitrate" => Env("BLURAY_BITRATE"),
-            "threads" => Env("ENCODER_THREADS"),
-            "keyint" => Env("STREAM_KEYINT"),
-            "profile" => Env("STREAM_H264_PROFILE"),
-            "deinterlace" => Env("DVD_DEINTERLACE"),
-            "menu_language" => Env("DVD_MENU_LANGUAGE"),
-            "audio_language" => Env("DVD_AUDIO_LANGUAGE"),
-            "subtitle_language" => Env("DVD_SUBTITLE_LANGUAGE"),
-            _ => fallback,
-        });
     }
 
     /// <summary>The settings in the catalog's file at path; a value missing or not valid there keeps fallback's.</summary>

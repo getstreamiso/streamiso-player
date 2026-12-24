@@ -20,10 +20,11 @@ sealed record Settings
     /// <summary>Addresses the browsers reach the server at (SERVER_IP, comma-separated).</summary>
     public string[] ServerIps { get; init; } = [];
 
-    public string ViewerPassword { get; init; } = "neko";
+    /// <summary>The passwords the catalog uses: of the stream page, and of the admin calls (see <see cref="Secrets"/>).</summary>
+    public string ViewerPassword { get; init; } = "";
     public string AdminPassword { get; init; } = "";
 
-    /// <summary>The largest picture sent at the start (STREAM_RESOLUTION); the catalog sets it for each disc.</summary>
+    /// <summary>The largest picture sent at the start; the catalog sets it for each disc.</summary>
     public int ScreenWidth { get; init; } = 1024;
     public int ScreenHeight { get; init; } = 576;
 
@@ -57,18 +58,13 @@ sealed record Settings
             (first, last) = (a, b);
         }
 
-        var (width, height) = (1024, 576);
-        var size = Env("STREAM_RESOLUTION", "1024x576").ToLowerInvariant().Split('x');
-        if (size.Length == 2 && int.TryParse(size[0], out var w) && int.TryParse(size[1], out var h) && w > 0 && h > 0)
-        {
-            (width, height) = (w, h);
-        }
-
+        var info = Env("PLAYER_INFO", "/info");
+        var (viewer, admin) = Secrets.Load(Path.Combine(info, "secrets.json"));
         var settings = new Settings
         {
             StateFile = Env("STATE_FILE", "/state/current"),
             MediaPrefix = Env("MEDIA_PREFIX", "/media/"),
-            PlayerInfo = Env("PLAYER_INFO", "/info"),
+            PlayerInfo = info,
             HlsDir = Env("HLS_DIR", "/hls"),
             WebRoot = Env("WEB_ROOT", Path.Combine(AppContext.BaseDirectory, "www")),
             RcPort = Int("RC_PORT", 4212),
@@ -76,10 +72,8 @@ sealed record Settings
             RtcPortFirst = first,
             RtcPortLast = last,
             ServerIps = Env("SERVER_IP").Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-            ViewerPassword = Env("NEKO_PASSWORD", "neko"),
-            AdminPassword = Env("NEKO_ADMIN_PASSWORD"),
-            ScreenWidth = width,
-            ScreenHeight = height,
+            ViewerPassword = viewer,
+            AdminPassword = admin,
             BaseVlcOptions =
             [
                 "--no-video-title-show", "--no-osd", "--no-snapshot-preview", "--no-stats", "--no-xlib",
@@ -87,9 +81,44 @@ sealed record Settings
                 "--avcodec-hw=none",
             ],
         };
-        settings.Tuning = Tuning.Read(settings.TuningFile, Tuning.FromEnvironment());
+        settings.Tuning = Tuning.Read(settings.TuningFile, new Tuning());
         return settings;
     }
+}
+
+/// <summary>
+/// The passwords between the catalog and the player, made at random the first time and kept in the player-info
+/// volume, which the catalog reads: there is nothing to set.
+/// </summary>
+static class Secrets
+{
+    sealed record Saved(string Viewer, string Admin);
+
+    public static (string Viewer, string Admin) Load(string file)
+    {
+        try
+        {
+            if (File.Exists(file) && System.Text.Json.JsonSerializer.Deserialize<Saved>(File.ReadAllText(file), Options) is
+                { Viewer.Length: >= 16, Admin.Length: >= 16 } s)
+            {
+                return (s.Viewer, s.Admin);
+            }
+        }
+        catch (Exception e) when (e is IOException or System.Text.Json.JsonException)
+        {
+            Log.Write($"{file}: {e.Message}; new passwords are made");
+        }
+
+        var made = new Saved(Random(), Random());
+        var tmp = file + ".tmp";
+        File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(made, Options));
+        File.Move(tmp, file, overwrite: true);
+        return (made.Viewer, made.Admin);
+    }
+
+    static readonly System.Text.Json.JsonSerializerOptions Options = new() { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower };
+
+    static string Random() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 }
 
 static class Log
