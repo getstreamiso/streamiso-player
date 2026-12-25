@@ -1,6 +1,6 @@
 # StreamISO player
 
-The `player` service of [`../docker-compose.yml`](../docker-compose.yml): it plays the disc the catalog asks for and
+The player of [StreamISO](https://github.com/getstreamiso/streamiso): it plays the disc the catalog asks for and
 streams it to the browsers. libVLC decodes the disc straight into memory, with no window and no X server, and the
 player encodes and streams it itself:
 
@@ -17,8 +17,8 @@ out at the disc's own size with square pixels (a 16:9 NTSC DVD as 854x480), neve
 sets (the stream sizes on the settings screen) and never scaled up. Nothing is encoded while nobody watches.
 
 It is written in C# (.NET 10) with [LibVLCSharp](https://code.videolan.org/videolan/LibVLCSharp) and
-[SIPSorcery](https://github.com/sipsorcery-org/sipsorcery), and runs on Debian 13's libVLC and ffmpeg. The image is
-built with `docker compose build`; nothing is installed on the machine.
+[SIPSorcery](https://github.com/sipsorcery-org/sipsorcery), and runs on Debian 13's libVLC and ffmpeg. Its image,
+`ghcr.io/getstreamiso/streamiso-player`, is the `player` service of StreamISO's `docker-compose.yml`.
 
 ## What the catalog sees
 
@@ -31,7 +31,7 @@ Neko's WebSocket, and now posts its offer to `POST /api/webrtc/offer` first:
 | `state/current`: the disc to open (ISO, `bluray:`, `cd-s16l:`, `cd-s16b:`, `file:`; empty closes it), then a DVD's options a line each (`menu-language=`, `audio-language=`, `sub-language=`: the languages chosen for the disc). Paths only under `/media/`; every disc opens paused; reopened up to 3 times if libVLC fails; Blu-ray track languages written to `/info/bluray-tracks.json` | `src/Launcher.cs` |
 | `state/command`: `popup`, `menu-title` (the menus the remote-control port cannot open: a Blu-ray's pop-up menu, a DVD's main menu) | `src/Launcher.cs` |
 | `state/settings.json`: frames per second, bit rates, encoder threads, key frames, H.264 profile, deinterlacing and the DVD languages, written by the catalog from its settings screen. Read before each disc; libVLC starts again when the deinterlacing or a language changed. Without the file, the environment variables of the same names (`STREAM_FPS`, ...) | `src/Launcher.cs`, `src/Tuning.cs` |
-| Port 4212: VLC's rc commands and reply texts, as `catalog/internal/adapters/vlc` reads them. Closed while no disc is open | `src/Rc.cs` |
+| Port 4212: VLC's rc commands and reply texts, as the catalog's `internal/adapters/vlc` reads them. Closed while no disc is open | `src/Rc.cs` |
 | Port 8080 (`PLAYER_PORT` outside): the stream page, `POST /api/webrtc/offer` (open to any origin, for the TV apps' own client), and the admin calls of Neko's API the catalog uses (`/api/login`, `/api/room/broadcast[/start,/stop]`, `/api/room/screen`) | `src/Web.cs`, `www/index.html` |
 | UDP 52000-52100: WebRTC media, one even port per viewer, offered on every address of `SERVER_IP` | `src/Broadcaster.cs` |
 
@@ -62,3 +62,15 @@ Neko's WebSocket, and now posts its offer to `POST /api/webrtc/offer` first:
 
 `docker logs streamiso-player` shows what was opened and libVLC's warnings. In the service's `environment`,
 `VLC_LOG: debug` prints libVLC's debug log and `HLS_LOG: info` the HLS ffmpeg's.
+
+## Building
+
+Everything builds in Docker; nothing is installed on the machine:
+
+```
+docker build -t streamiso-player .
+```
+
+The image needs the catalog's `state/` folder, the media and the settings of the compose file in
+[streamiso](https://github.com/getstreamiso/streamiso). Each push to `master` publishes
+`ghcr.io/getstreamiso/streamiso-player:master`, and each `v*` tag the version's own tag and `latest`.
