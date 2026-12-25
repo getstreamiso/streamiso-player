@@ -33,6 +33,8 @@ RUN /opt/java/bin/java -version
 
 COPY --from=build /out /app
 COPY www /app/www
+# The folders the compose file mounts, there also without it: the player writes its passwords to /info
+RUN mkdir -p /info /hls /state
 WORKDIR /app
 EXPOSE 8080 4212
 ENTRYPOINT ["/app/streamiso-player"]

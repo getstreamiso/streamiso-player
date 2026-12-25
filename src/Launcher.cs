@@ -12,10 +12,11 @@ namespace StreamIso.Player;
 ///                     cd-s16l:&lt;bin&gt;  a raw audio CD image, little-endian samples (cd-s16b: big-endian)
 ///                     file:&lt;path&gt;    an ordinary audio file (CUE sheets that point at WAV/FLAC)
 ///                   empty or missing: close the disc.
+///                   Then, a line each, the options to open it with: menu-language=&lt;code&gt;, audio-language=&lt;code&gt;, sub-language=&lt;code&gt;
+///                   (none: no subtitles), the languages chosen for that disc (else the settings' apply).
 ///   state/command   "&lt;sequence&gt; &lt;command&gt;", for what the rc port cannot carry:
 ///                     popup        a Blu-ray's pop-up menu
 ///                     menu-title   a DVD's Title menu (a Blu-ray: its pop-up menu, see below)
-///                     menu-&lt;n&gt;     a DVD's menu n of the menu title (1 Root, 2 Title, 3 Chapters, ...)
 /// Every disc opens paused: the catalog starts it once the browser can show and hear it.
 /// </summary>
 sealed class Launcher
@@ -37,7 +38,7 @@ sealed class Launcher
         this.vlc = vlc;
         this.audio = audio;
         commandFile = Path.Combine(Path.GetDirectoryName(settings.StateFile) ?? ".", "command");
-        vlc.Player.EncounteredError += (_, _) => failed = true;
+        vlc.Failed += () => failed = true;
     }
 
     /// <summary>A disc is open (the rc port answers).</summary>
@@ -69,7 +70,7 @@ sealed class Launcher
 
     void Step()
     {
-        var want = ReadLine(settings.StateFile);
+        var want = ReadState(settings.StateFile);
         if (want != current)
         {
             current = want;
@@ -129,8 +130,13 @@ sealed class Launcher
         failed = false;
     }
 
-    void OpenMedia(string want)
+    // The options a disc may be opened with, from the lines after its path (see the summary above).
+    static readonly Regex MediaOption = new("^((menu-language|audio-language)=[a-z]{2,3}|sub-language=([a-z]{2,3}|none))$");
+
+    void OpenMedia(string state)
     {
+        var lines = state.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var want = lines.Length > 0 ? lines[0] : "";
         var (mode, target, fourcc) = want switch
         {
             _ when want.StartsWith("bluray:") => ("bluray", want[7..], ""),
@@ -146,6 +152,7 @@ sealed class Launcher
             return;
         }
 
+        ApplyTuning();
         Log.Write($"opening ({mode}): {target}");
         // A plain name for VLC's MRL: the real path may hold any character.
         var ext = Regex.Replace(Path.GetExtension(target).TrimStart('.'), "[^A-Za-z0-9]", "");
@@ -172,13 +179,45 @@ sealed class Launcher
             default:
                 mrl = "dvdnav://" + link;
                 options.Add(":start-paused");
+                foreach (var line in lines.Skip(1))
+                {
+                    if (MediaOption.IsMatch(line))
+                    {
+                        options.Add(":" + line);
+                    }
+                    else
+                    {
+                        Log.Write("option refused: " + line);
+                    }
+                }
+
                 break;
         }
 
         audio.Flush();
+        Log.Write("options: " + string.Join(" ", options));
         vlc.Open(mrl, options);
         IsOpen = true;
         opened = DateTime.UtcNow;
+    }
+
+    // Takes the settings in the catalog's file, if they changed since the last disc. libVLC starts again when
+    // the options it takes only at its start changed; the stream takes the others with its next picture.
+    void ApplyTuning()
+    {
+        var old = settings.Tuning;
+        var tuning = Tuning.Read(settings.TuningFile, old);
+        if (tuning == old)
+        {
+            return;
+        }
+
+        settings.Tuning = tuning;
+        Log.Write("settings: " + tuning);
+        if (!tuning.VlcOptions().SequenceEqual(old.VlcOptions()))
+        {
+            vlc.Rebuild(settings.VlcOptions());
+        }
     }
 
     void Command(string command)
@@ -198,12 +237,8 @@ sealed class Launcher
             }
             else
             {
-                DvdMenu(2);
+                DvdTitleMenu();
             }
-        }
-        else if (Regex.Match(command, "^menu-([0-9])$") is { Success: true } m)
-        {
-            DvdMenu(int.Parse(m.Groups[1].Value));
         }
         else
         {
@@ -211,9 +246,8 @@ sealed class Launcher
         }
     }
 
-    // dvdnav's title 0 is the menus; its chapters are the menus a DVD may have: 1 Root, 2 Title, 3 Chapters,
-    // 4 Subtitles, 5 Audio, 6 Angle.
-    void DvdMenu(int menu)
+    // dvdnav's title 0 is the menus; its chapter 2 is the Title menu, the disc's main menu.
+    void DvdTitleMenu()
     {
         var p = vlc.Player;
         if (p.Title != 0)
@@ -222,7 +256,7 @@ sealed class Launcher
             Thread.Sleep(300);
         }
 
-        p.Chapter = menu;
+        p.Chapter = 2;
     }
 
     // The audio and subtitle languages of a Blu-ray's main title, for the catalog's track lists: with menus,
@@ -277,6 +311,23 @@ sealed class Launcher
         catch (Exception e)
         {
             Log.Write("Blu-ray tracks: " + e.Message);
+        }
+    }
+
+    // The whole state file, its lines without their spaces at the ends.
+    static string ReadState(string path)
+    {
+        try
+        {
+            return string.Join('\n', File.ReadAllLines(path).Select(l => l.Trim()).Where(l => l != ""));
+        }
+        catch (IOException)
+        {
+            return "";
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return "";
         }
     }
 

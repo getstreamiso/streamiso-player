@@ -8,14 +8,14 @@ using System.Text.Json;
 namespace StreamIso.Player;
 
 /// <summary>
-/// The player's web port (NEKO_PORT outside the container):
+/// The player's web port (PLAYER_PORT outside the container):
 ///   GET  /                      the stream page (www/index.html), opened in the catalog's iframe as
 ///                               /?usr=...&amp;pwd=...&amp;cast=1; it speaks the postMessage bridge
 ///                               the player page expects (docs/API.md, "The video stream")
 ///   POST /api/webrtc/offer      {sdp, password, host} -> {sdp}: one WebRTC viewer. Open to any origin
 ///                               (CORS), for the TV apps' own client
 /// and the admin calls the catalog uses (catalog/internal/adapters/playerapi), as Neko's API had them:
-///   POST /api/login             {username, password} -> {token}, with NEKO_ADMIN_PASSWORD
+///   POST /api/login             {username, password} -> {token}, with the admin password (see Secrets)
 ///   GET  /api/room/broadcast    {is_active, url}; POST .../start, .../stop: HLS in HLS_DIR
 ///   GET  /api/room/screen       {width, height, rate}; POST: the largest picture sent
 /// </summary>
@@ -146,7 +146,7 @@ sealed class Web
                 await Reply(ctx, stream.Hls.Stop() ? 204 : 422, null);
                 break;
             case ("GET", "screen"):
-                await Reply(ctx, 200, new { width = stream.Screen.Width, height = stream.Screen.Height, rate = settings.Fps });
+                await Reply(ctx, 200, new { width = stream.Screen.Width, height = stream.Screen.Height, rate = settings.Tuning.Fps });
                 break;
             case ("POST", "screen"):
                 var size = await Body<ScreenSize>(ctx);
@@ -158,7 +158,7 @@ sealed class Web
 
                 stream.Screen = (size.Width, size.Height);
                 Log.Write($"screen {size.Width}x{size.Height}");
-                await Reply(ctx, 200, new { width = size.Width, height = size.Height, rate = settings.Fps });
+                await Reply(ctx, 200, new { width = size.Width, height = size.Height, rate = settings.Tuning.Fps });
                 break;
             default:
                 await Reply(ctx, 404, new { message = "not found" });
@@ -191,7 +191,7 @@ sealed class Web
 
         if (hosts.Count == 0)
         {
-            await Reply(ctx, 500, new { message = "set SERVER_IP in .env" });
+            await Reply(ctx, 500, new { message = "set SERVER_IP in docker-compose.yml" });
             return;
         }
 
