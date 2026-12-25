@@ -12,6 +12,8 @@ namespace StreamIso.Player;
 ///                     cd-s16l:&lt;bin&gt;  a raw audio CD image, little-endian samples (cd-s16b: big-endian)
 ///                     file:&lt;path&gt;    an ordinary audio file (CUE sheets that point at WAV/FLAC)
 ///                   empty or missing: close the disc.
+///                   Then, a line each, the options to open it with: audio-language=&lt;code&gt;, sub-language=&lt;code&gt;
+///                   (none: no subtitles), the languages chosen for that disc (else the settings' apply).
 ///   state/command   "&lt;sequence&gt; &lt;command&gt;", for what the rc port cannot carry:
 ///                     popup        a Blu-ray's pop-up menu
 ///                     menu-title   a DVD's Title menu (a Blu-ray: its pop-up menu, see below)
@@ -69,7 +71,7 @@ sealed class Launcher
 
     void Step()
     {
-        var want = ReadLine(settings.StateFile);
+        var want = ReadState(settings.StateFile);
         if (want != current)
         {
             current = want;
@@ -129,8 +131,13 @@ sealed class Launcher
         failed = false;
     }
 
-    void OpenMedia(string want)
+    // The options a disc may be opened with, from the lines after its path (see the summary above).
+    static readonly Regex MediaOption = new("^(audio-language|sub-language)=([a-z]{2,3}|none)$");
+
+    void OpenMedia(string state)
     {
+        var lines = state.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var want = lines.Length > 0 ? lines[0] : "";
         var (mode, target, fourcc) = want switch
         {
             _ when want.StartsWith("bluray:") => ("bluray", want[7..], ""),
@@ -173,10 +180,23 @@ sealed class Launcher
             default:
                 mrl = "dvdnav://" + link;
                 options.Add(":start-paused");
+                foreach (var line in lines.Skip(1))
+                {
+                    if (MediaOption.IsMatch(line))
+                    {
+                        options.Add(":" + line);
+                    }
+                    else
+                    {
+                        Log.Write("option refused: " + line);
+                    }
+                }
+
                 break;
         }
 
         audio.Flush();
+        Log.Write("options: " + string.Join(" ", options));
         vlc.Open(mrl, options);
         IsOpen = true;
         opened = DateTime.UtcNow;
@@ -297,6 +317,23 @@ sealed class Launcher
         catch (Exception e)
         {
             Log.Write("Blu-ray tracks: " + e.Message);
+        }
+    }
+
+    // The whole state file, its lines without their spaces at the ends.
+    static string ReadState(string path)
+    {
+        try
+        {
+            return string.Join('\n', File.ReadAllLines(path).Select(l => l.Trim()).Where(l => l != ""));
+        }
+        catch (IOException)
+        {
+            return "";
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return "";
         }
     }
 

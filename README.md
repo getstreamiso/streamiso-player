@@ -28,7 +28,7 @@ Neko's WebSocket, and now posts its offer to `POST /api/webrtc/offer` first:
 
 | Interface | Where |
 |---|---|
-| `state/current`: the disc to open (ISO, `bluray:`, `cd-s16l:`, `cd-s16b:`, `file:`; empty closes it). Paths only under `/media/`; every disc opens paused; reopened up to 3 times if libVLC fails; Blu-ray track languages written to `/info/bluray-tracks.json` | `src/Launcher.cs` |
+| `state/current`: the disc to open (ISO, `bluray:`, `cd-s16l:`, `cd-s16b:`, `file:`; empty closes it), then a DVD's options a line each (`audio-language=`, `sub-language=`: the languages chosen for the disc). Paths only under `/media/`; every disc opens paused; reopened up to 3 times if libVLC fails; Blu-ray track languages written to `/info/bluray-tracks.json` | `src/Launcher.cs` |
 | `state/command`: `popup`, `menu-title`, `menu-<n>` (the menus the remote-control port cannot open) | `src/Launcher.cs` |
 | `state/settings.json`: frames per second, bit rates, encoder threads, key frames, H.264 profile, deinterlacing and the DVD languages, written by the catalog from its settings screen. Read before each disc; libVLC starts again when the deinterlacing or a language changed. Without the file, the environment variables of the same names (`STREAM_FPS`, ...) | `src/Launcher.cs`, `src/Tuning.cs` |
 | Port 4212: VLC's rc commands and reply texts, as `catalog/internal/adapters/vlc` reads them. Closed while no disc is open | `src/Rc.cs` |
