@@ -12,7 +12,7 @@ namespace StreamIso.Player;
 ///                     cd-s16l:&lt;bin&gt;  a raw audio CD image, little-endian samples (cd-s16b: big-endian)
 ///                     file:&lt;path&gt;    an ordinary audio file (CUE sheets that point at WAV/FLAC)
 ///                   empty or missing: close the disc.
-///                   Then, a line each, the options to open it with: audio-language=&lt;code&gt;, sub-language=&lt;code&gt;
+///                   Then, a line each, the options to open it with: menu-language=&lt;code&gt;, audio-language=&lt;code&gt;, sub-language=&lt;code&gt;
 ///                   (none: no subtitles), the languages chosen for that disc (else the settings' apply).
 ///   state/command   "&lt;sequence&gt; &lt;command&gt;", for what the rc port cannot carry:
 ///                     popup        a Blu-ray's pop-up menu
@@ -132,7 +132,7 @@ sealed class Launcher
     }
 
     // The options a disc may be opened with, from the lines after its path (see the summary above).
-    static readonly Regex MediaOption = new("^(audio-language|sub-language)=([a-z]{2,3}|none)$");
+    static readonly Regex MediaOption = new("^((menu-language|audio-language)=[a-z]{2,3}|sub-language=([a-z]{2,3}|none))$");
 
     void OpenMedia(string state)
     {
