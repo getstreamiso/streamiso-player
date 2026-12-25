@@ -17,7 +17,6 @@ namespace StreamIso.Player;
 ///   state/command   "&lt;sequence&gt; &lt;command&gt;", for what the rc port cannot carry:
 ///                     popup        a Blu-ray's pop-up menu
 ///                     menu-title   a DVD's Title menu (a Blu-ray: its pop-up menu, see below)
-///                     menu-&lt;n&gt;     a DVD's menu n of the menu title (1 Root, 2 Title, 3 Chapters, ...)
 /// Every disc opens paused: the catalog starts it once the browser can show and hear it.
 /// </summary>
 sealed class Launcher
@@ -238,12 +237,8 @@ sealed class Launcher
             }
             else
             {
-                DvdMenu(2);
+                DvdTitleMenu();
             }
-        }
-        else if (Regex.Match(command, "^menu-([0-9])$") is { Success: true } m)
-        {
-            DvdMenu(int.Parse(m.Groups[1].Value));
         }
         else
         {
@@ -251,9 +246,8 @@ sealed class Launcher
         }
     }
 
-    // dvdnav's title 0 is the menus; its chapters are the menus a DVD may have: 1 Root, 2 Title, 3 Chapters,
-    // 4 Subtitles, 5 Audio, 6 Angle.
-    void DvdMenu(int menu)
+    // dvdnav's title 0 is the menus; its chapter 2 is the Title menu, the disc's main menu.
+    void DvdTitleMenu()
     {
         var p = vlc.Player;
         if (p.Title != 0)
@@ -262,7 +256,7 @@ sealed class Launcher
             Thread.Sleep(300);
         }
 
-        p.Chapter = menu;
+        p.Chapter = 2;
     }
 
     // The audio and subtitle languages of a Blu-ray's main title, for the catalog's track lists: with menus,
