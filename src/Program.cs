@@ -1,9 +1,12 @@
 // streamiso-player: StreamISO's player, with no window and no X server. libVLC decodes the disc straight into
-// memory, and this program encodes and streams it over WebRTC itself. It plays up to PLAYER_SESSIONS discs at
-// once, a session each (1, 2...), each with its own libVLC and encoder. The catalog drives a session through:
+// memory, and this program encodes and streams it over WebRTC itself. It plays several discs at once, a session
+// each (1, 2...), each with its own libVLC and encoder: as many as the catalog's settings say ("sessions" in
+// state/settings.json), made as soon as they say more. The catalog drives a session through:
 //   - its state files (state/<n>/current, state/<n>/command);
 //   - its remote-control port (4212 for session 1, 4213 for session 2...), which speaks VLC's rc commands;
 //   - the web port: each session's stream page, and the admin calls for HLS and the picture size (/<n>/...).
+// A session is never taken away while the player runs: with fewer in the settings, the catalog stops offering
+// the ones past them, which idle.
 // See README.md.
 
 using StreamIso.Player;
@@ -14,13 +17,30 @@ Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 AppDomain.CurrentDomain.ProcessExit += (_, _) => stop.Cancel();
 
 var ports = new RtcPorts(settings.RtcPortFirst, settings.RtcPortLast);
+var gate = new object();
 var launchers = new List<Launcher>();
 var streams = new List<Broadcaster>();
 var players = new List<Vlc>();
-int Playing() => launchers.Count(l => l.IsOpen);
 
-for (var n = 1; n <= settings.Sessions; n++)
+int Playing()
 {
+    lock (gate)
+    {
+        return launchers.Count(l => l.IsOpen);
+    }
+}
+
+Broadcaster? Stream(int n)
+{
+    lock (gate)
+    {
+        return n >= 1 && n <= streams.Count ? streams[n - 1] : null;
+    }
+}
+
+void AddSession()
+{
+    var n = streams.Count + 1;
     var own = settings.ForSession(n);
     var vlc = new Vlc(own);
     var audio = new AudioClock();
@@ -60,18 +80,44 @@ for (var n = 1; n <= settings.Sessions; n++)
     stream.Start(stop.Token);
     launcher.Start(stop.Token);
     rc.Start(stop.Token);
-    players.Add(vlc);
-    streams.Add(stream);
-    launchers.Add(launcher);
+    lock (gate)
+    {
+        players.Add(vlc);
+        streams.Add(stream);
+        launchers.Add(launcher);
+    }
 }
 
-new Web(settings, streams).Start(stop.Token);
-Log.Write($"ready: {settings.Sessions} sessions, {settings.Tuning.Fps} fps, screen {settings.ScreenWidth}x{settings.ScreenHeight}, "
+// As many sessions as the settings say, and more whenever they say more.
+void Grow()
+{
+    var want = Tuning.Read(settings.TuningFile, settings.Tuning).Sessions;
+    while (streams.Count < want)
+    {
+        AddSession();
+        Log.Write($"{streams.Count} sessions");
+    }
+}
+
+Grow();
+new Web(settings, Stream).Start(stop.Token);
+Log.Write($"ready: {settings.Tuning.Fps} fps, screen {settings.ScreenWidth}x{settings.ScreenHeight}, "
     + $"WebRTC on UDP {settings.RtcPortFirst}-{settings.RtcPortLast} at {string.Join(", ", settings.ServerIps)}");
 
 try
 {
-    await Task.Delay(Timeout.Infinite, stop.Token);
+    while (!stop.IsCancellationRequested)
+    {
+        await Task.Delay(2000, stop.Token);
+        try
+        {
+            Grow();
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            Log.Write("sessions: " + e.Message);
+        }
+    }
 }
 catch (TaskCanceledException)
 {

@@ -24,15 +24,15 @@ namespace StreamIso.Player;
 sealed class Web
 {
     readonly Settings settings;
-    readonly IReadOnlyList<Broadcaster> streams;
+    readonly Func<int, Broadcaster?> session;
     readonly ConcurrentDictionary<string, DateTime> tokens = new();
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    /// <summary>streams: the sessions' in order, session 1 first.</summary>
-    public Web(Settings settings, IReadOnlyList<Broadcaster> streams)
+    /// <summary>session: the stream of session n, or null if there is none.</summary>
+    public Web(Settings settings, Func<int, Broadcaster?> session)
     {
         this.settings = settings;
-        this.streams = streams;
+        this.session = session;
     }
 
     // "/2/api/room/screen" -> (session 2's stream, "/api/room/screen"); a path with no session's number keeps
@@ -41,9 +41,9 @@ sealed class Web
     {
         var slash = path.IndexOf('/', 1);
         var head = slash < 0 ? path[1..] : path[1..slash];
-        if (int.TryParse(head, out var n) && n >= 1 && n <= streams.Count && head == n.ToString())
+        if (int.TryParse(head, out var n) && head == n.ToString() && session(n) is { } stream)
         {
-            return (streams[n - 1], slash < 0 ? "/" : path[slash..]);
+            return (stream, slash < 0 ? "/" : path[slash..]);
         }
 
         return (null, path);
