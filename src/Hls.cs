@@ -17,7 +17,12 @@ sealed class Hls
     BlockingCollection<byte[]>? videoQueue;
     BlockingCollection<short[]>? audioQueue;
 
-    public Hls(Settings settings) => this.settings = settings;
+    public Hls(Settings settings)
+    {
+        this.settings = settings;
+        // There from the start: the catalog offers the plain video once it sees the folder.
+        Directory.CreateDirectory(settings.HlsDir);
+    }
 
     public bool Active
     {
@@ -41,7 +46,7 @@ sealed class Hls
             }
 
             Directory.CreateDirectory(settings.HlsDir);
-            var fifo = Path.Combine(Path.GetTempPath(), "hls-audio.pcm");
+            var fifo = Path.Combine(Path.GetTempPath(), $"hls-audio-{settings.Session}.pcm");
             File.Delete(fifo);
             if (mkfifo(fifo, 0x180) != 0) // 0600
             {

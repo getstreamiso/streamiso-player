@@ -8,28 +8,45 @@ using System.Text.Json;
 namespace StreamIso.Player;
 
 /// <summary>
-/// The player's web port (PLAYER_PORT outside the container):
-///   GET  /                      the stream page (www/index.html), opened in the catalog's iframe as
-///                               /?usr=...&amp;pwd=...&amp;cast=1; it speaks the postMessage bridge
+/// The player's web port (PLAYER_PORT outside the container). Each session's calls are under its number
+/// (/1/..., /2/...):
+///   GET  /&lt;n&gt;/                  the stream page (www/index.html), opened in the catalog's iframe as
+///                               /&lt;n&gt;/?usr=...&amp;pwd=...&amp;cast=1; it speaks the postMessage bridge
 ///                               the player page expects (docs/API.md, "The video stream")
-///   POST /api/webrtc/offer      {sdp, password, host} -> {sdp}: one WebRTC viewer. Open to any origin
+///   POST /&lt;n&gt;/api/webrtc/offer  {sdp, password, host} -> {sdp}: one WebRTC viewer. Open to any origin
 ///                               (CORS), for the TV apps' own client
 /// and the admin calls the catalog uses (catalog/internal/adapters/playerapi), as Neko's API had them:
-///   POST /api/login             {username, password} -> {token}, with the admin password (see Secrets)
-///   GET  /api/room/broadcast    {is_active, url}; POST .../start, .../stop: HLS in HLS_DIR
-///   GET  /api/room/screen       {width, height, rate}; POST: the largest picture sent
+///   POST /api/login             {username, password} -> {token}, with the admin password (see Secrets); also
+///                               under a session's number, for every session
+///   GET  /&lt;n&gt;/api/room/broadcast  {is_active, url}; POST .../start, .../stop: HLS in HLS_DIR/&lt;n&gt;
+///   GET  /&lt;n&gt;/api/room/screen     {width, height, rate}; POST: the largest picture sent
 /// </summary>
 sealed class Web
 {
     readonly Settings settings;
-    readonly Broadcaster stream;
+    readonly IReadOnlyList<Broadcaster> streams;
     readonly ConcurrentDictionary<string, DateTime> tokens = new();
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public Web(Settings settings, Broadcaster stream)
+    /// <summary>streams: the sessions' in order, session 1 first.</summary>
+    public Web(Settings settings, IReadOnlyList<Broadcaster> streams)
     {
         this.settings = settings;
-        this.stream = stream;
+        this.streams = streams;
+    }
+
+    // "/2/api/room/screen" -> (session 2's stream, "/api/room/screen"); a path with no session's number keeps
+    // its stream null.
+    (Broadcaster? Stream, string Path) Route(string path)
+    {
+        var slash = path.IndexOf('/', 1);
+        var head = slash < 0 ? path[1..] : path[1..slash];
+        if (int.TryParse(head, out var n) && n >= 1 && n <= streams.Count && head == n.ToString())
+        {
+            return (streams[n - 1], slash < 0 ? "/" : path[slash..]);
+        }
+
+        return (null, path);
     }
 
     public void Start(CancellationToken stop)
@@ -63,14 +80,29 @@ sealed class Web
         var req = ctx.Request;
         try
         {
-            if (req.Url!.AbsolutePath == "/api/webrtc/offer")
+            var (stream, path) = Route(req.Url!.AbsolutePath);
+            if (stream is null && path != "/api/login")
+            {
+                await Reply(ctx, 404, new { message = "not found" });
+                return;
+            }
+
+            if (path == "/api/webrtc/offer")
             {
                 // The TV apps run from a packaged page (origin "null") and post the offer themselves. The
                 // viewer password guards it, as it guards the stream page anyone on the network can open.
                 ctx.Response.Headers["Access-Control-Allow-Origin"] = "*";
             }
 
-            switch (req.HttpMethod, req.Url!.AbsolutePath)
+            if (stream is not null && path == "/" && !req.Url.AbsolutePath.EndsWith('/'))
+            {
+                // "/2": the page's relative calls need "/2/"
+                ctx.Response.Redirect(req.Url.AbsolutePath + "/" + req.Url.Query);
+                ctx.Response.Close();
+                return;
+            }
+
+            switch (req.HttpMethod, path)
             {
                 case ("GET", "/") or ("GET", "/index.html"):
                     await File(ctx, "index.html", "text/html; charset=utf-8");
@@ -81,7 +113,7 @@ sealed class Web
                     await Reply(ctx, 204, null);
                     break;
                 case ("POST", "/api/webrtc/offer"):
-                    await Offer(ctx);
+                    await Offer(ctx, stream!);
                     break;
                 case ("POST", "/api/login"):
                     var login = await Body<Login>(ctx);
@@ -97,14 +129,14 @@ sealed class Web
                     }
 
                     break;
-                case (_, var path) when path.StartsWith("/api/room/"):
+                case (_, var room) when room.StartsWith("/api/room/"):
                     if (req.Headers["Authorization"] is not { } auth || !auth.StartsWith("Bearer ") || !tokens.ContainsKey(auth[7..]))
                     {
                         await Reply(ctx, 401, new { message = "no session" });
                         break;
                     }
 
-                    await Room(ctx, req.HttpMethod, path[10..]);
+                    await Room(ctx, stream!, req.HttpMethod, room[10..]);
                     break;
                 default:
                     await Reply(ctx, 404, new { message = "not found" });
@@ -124,7 +156,7 @@ sealed class Web
         }
     }
 
-    async Task Room(HttpListenerContext ctx, string method, string path)
+    async Task Room(HttpListenerContext ctx, Broadcaster stream, string method, string path)
     {
         switch (method, path)
         {
@@ -146,7 +178,7 @@ sealed class Web
                 await Reply(ctx, stream.Hls.Stop() ? 204 : 422, null);
                 break;
             case ("GET", "screen"):
-                await Reply(ctx, 200, new { width = stream.Screen.Width, height = stream.Screen.Height, rate = settings.Tuning.Fps });
+                await Reply(ctx, 200, new { width = stream.Screen.Width, height = stream.Screen.Height, rate = stream.Fps });
                 break;
             case ("POST", "screen"):
                 var size = await Body<ScreenSize>(ctx);
@@ -158,7 +190,7 @@ sealed class Web
 
                 stream.Screen = (size.Width, size.Height);
                 Log.Write($"screen {size.Width}x{size.Height}");
-                await Reply(ctx, 200, new { width = size.Width, height = size.Height, rate = settings.Tuning.Fps });
+                await Reply(ctx, 200, new { width = size.Width, height = size.Height, rate = stream.Fps });
                 break;
             default:
                 await Reply(ctx, 404, new { message = "not found" });
@@ -166,7 +198,7 @@ sealed class Web
         }
     }
 
-    async Task Offer(HttpListenerContext ctx)
+    async Task Offer(HttpListenerContext ctx, Broadcaster stream)
     {
         var offer = await Body<OfferBody>(ctx);
         if (offer is null || string.IsNullOrEmpty(offer.Sdp))

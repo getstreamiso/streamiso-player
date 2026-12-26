@@ -7,14 +7,14 @@ namespace StreamIso.Player;
 
 /// <summary>
 /// Opens what the catalog asks for. It watches two files:
-///   state/current   a plain ISO path (a DVD, with menus), or "&lt;mode&gt;:&lt;path&gt;":
+///   state/<n>/current   (its session's) a plain ISO path (a DVD, with menus), or "&lt;mode&gt;:&lt;path&gt;":
 ///                     bluray:&lt;iso&gt;   a Blu-ray image with its menus (libbluray; BD-J in Java)
 ///                     cd-s16l:&lt;bin&gt;  a raw audio CD image, little-endian samples (cd-s16b: big-endian)
 ///                     file:&lt;path&gt;    an ordinary audio file (CUE sheets that point at WAV/FLAC)
 ///                   empty or missing: close the disc.
 ///                   Then, a line each, the options to open it with: menu-language=&lt;code&gt;, audio-language=&lt;code&gt;, sub-language=&lt;code&gt;
 ///                   (none: no subtitles), the languages chosen for that disc (else the settings' apply).
-///   state/command   "&lt;sequence&gt; &lt;command&gt;", for what the rc port cannot carry:
+///   state/<n>/command   "&lt;sequence&gt; &lt;command&gt;", for what the rc port cannot carry:
 ///                     popup        a Blu-ray's pop-up menu
 ///                     menu-title   a DVD's Title menu (a Blu-ray: its pop-up menu, see below)
 /// Every disc opens paused: the catalog starts it once the browser can show and hear it.
@@ -37,7 +37,7 @@ sealed class Launcher
         this.settings = settings;
         this.vlc = vlc;
         this.audio = audio;
-        commandFile = Path.Combine(Path.GetDirectoryName(settings.StateFile) ?? ".", "command");
+        commandFile = settings.CommandFile;
         vlc.Failed += () => failed = true;
     }
 
@@ -48,7 +48,7 @@ sealed class Launcher
     {
         lastCommand = ReadLine(commandFile); // a command written before this start belongs to an earlier disc
         new Thread(() => Run(stop)) { IsBackground = true, Name = "launcher" }.Start();
-        Log.Write($"watching {settings.StateFile}");
+        Log.Write($"session {settings.Session}: watching {settings.StateFile}");
     }
 
     void Run(CancellationToken stop)
@@ -156,7 +156,7 @@ sealed class Launcher
         Log.Write($"opening ({mode}): {target}");
         // A plain name for VLC's MRL: the real path may hold any character.
         var ext = Regex.Replace(Path.GetExtension(target).TrimStart('.'), "[^A-Za-z0-9]", "");
-        var link = Path.Combine(Path.GetTempPath(), "current-media." + (ext == "" ? "bin" : ext));
+        var link = Path.Combine(Path.GetTempPath(), $"session-{settings.Session}-media." + (ext == "" ? "bin" : ext)); // each session its own
         File.Delete(link);
         File.CreateSymbolicLink(link, target);
 
@@ -260,15 +260,11 @@ sealed class Launcher
     }
 
     // The audio and subtitle languages of a Blu-ray's main title, for the catalog's track lists: with menus,
-    // VLC names every track after the disc's first clip. Written to PLAYER_INFO/bluray-tracks.json:
+    // VLC names every track after the disc's first clip. Written to PLAYER_INFO/<session>/bluray-tracks.json:
     //   {"iso": "<path>", "audio": ["eng", "fra", ...], "subtitles": ["eng", ...]}
     void BlurayTracks(string iso, string link)
     {
-        if (!Directory.Exists(settings.PlayerInfo))
-        {
-            return;
-        }
-
+        Directory.CreateDirectory(settings.PlayerInfo);
         try
         {
             var start = new ProcessStartInfo("bd_list_titles") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };

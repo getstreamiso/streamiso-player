@@ -6,12 +6,20 @@ namespace StreamIso.Player;
 /// </summary>
 sealed record Settings
 {
-    public string StateFile { get; init; } = "/state/current";
+    /// <summary>The catalog's folder: settings.json, and a folder per session with its current and command files.</summary>
+    public string StateDir { get; init; } = "/state";
     public string MediaPrefix { get; init; } = "/media/";
     public string PlayerInfo { get; init; } = "/info";
     public string HlsDir { get; init; } = "/hls";
     public string WebRoot { get; init; } = "/app/www";
 
+    /// <summary>How many discs may play at once (PLAYER_SESSIONS): a session each, numbered from 1.</summary>
+    public int Sessions { get; init; } = 2;
+
+    /// <summary>The session these settings are of ("1", "2"...), "" for the player's own.</summary>
+    public string Session { get; init; } = "";
+
+    /// <summary>The first session's rc port; the next ones follow it (4212, 4213...).</summary>
     public int RcPort { get; init; } = 4212;
     public int HttpPort { get; init; } = 8080;
     public int RtcPortFirst { get; init; } = 52000;
@@ -31,8 +39,24 @@ sealed record Settings
     /// <summary>libVLC's options that never change; <see cref="Tuning.VlcOptions"/> adds the others.</summary>
     public string[] BaseVlcOptions { get; init; } = [];
 
-    /// <summary>The catalog's settings file, next to the state file.</summary>
-    public string TuningFile => Path.Combine(Path.GetDirectoryName(StateFile) ?? ".", "settings.json");
+    /// <summary>The catalog's settings file, the same for every session.</summary>
+    public string TuningFile => Path.Combine(StateDir, "settings.json");
+
+    /// <summary>What to open in this session, and the commands for it (see <see cref="Launcher"/>).</summary>
+    public string StateFile => Path.Combine(StateDir, Session, "current");
+    public string CommandFile => Path.Combine(StateDir, Session, "command");
+
+    /// <summary>
+    /// The settings of session n: its own rc port, and its own folders for HLS (HLS_DIR/n) and for what it tells
+    /// the catalog (PLAYER_INFO/n).
+    /// </summary>
+    public Settings ForSession(int n) => this with
+    {
+        Session = n.ToString(),
+        RcPort = RcPort + n - 1,
+        HlsDir = Path.Combine(HlsDir, n.ToString()),
+        PlayerInfo = Path.Combine(PlayerInfo, n.ToString()),
+    };
 
     Tuning tuning = new();
 
@@ -62,7 +86,8 @@ sealed record Settings
         var (viewer, admin) = Secrets.Load(Path.Combine(info, "secrets.json"));
         var settings = new Settings
         {
-            StateFile = Env("STATE_FILE", "/state/current"),
+            StateDir = Env("STATE_DIR", "/state"),
+            Sessions = Int("PLAYER_SESSIONS", 2),
             MediaPrefix = Env("MEDIA_PREFIX", "/media/"),
             PlayerInfo = info,
             HlsDir = Env("HLS_DIR", "/hls"),
