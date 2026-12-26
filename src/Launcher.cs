@@ -7,14 +7,14 @@ namespace StreamIso.Player;
 
 /// <summary>
 /// Opens what the catalog asks for. It watches two files:
-///   state/current   a plain ISO path (a DVD, with menus), or "&lt;mode&gt;:&lt;path&gt;":
+///   state/<n>/current   (its session's) a plain ISO path (a DVD, with menus), or "&lt;mode&gt;:&lt;path&gt;":
 ///                     bluray:&lt;iso&gt;   a Blu-ray image with its menus (libbluray; BD-J in Java)
 ///                     cd-s16l:&lt;bin&gt;  a raw audio CD image, little-endian samples (cd-s16b: big-endian)
 ///                     file:&lt;path&gt;    an ordinary audio file (CUE sheets that point at WAV/FLAC)
 ///                   empty or missing: close the disc.
 ///                   Then, a line each, the options to open it with: menu-language=&lt;code&gt;, audio-language=&lt;code&gt;, sub-language=&lt;code&gt;
 ///                   (none: no subtitles), the languages chosen for that disc (else the settings' apply).
-///   state/command   "&lt;sequence&gt; &lt;command&gt;", for what the rc port cannot carry:
+///   state/<n>/command   "&lt;sequence&gt; &lt;command&gt;", for what the rc port cannot carry:
 ///                     popup        a Blu-ray's pop-up menu
 ///                     menu-title   a DVD's Title menu (a Blu-ray: its pop-up menu, see below)
 /// Every disc opens paused: the catalog starts it once the browser can show and hear it.
