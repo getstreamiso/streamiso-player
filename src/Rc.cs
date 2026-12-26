@@ -191,6 +191,20 @@ sealed class Rc
                     }
 
                     break;
+                case "rate":
+                    // the playback speed (1 is normal): libVLC stretches the sound to it, keeping its pitch
+                    if (arg == "")
+                    {
+                        Say(p.Rate.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+                    }
+                    else if (float.TryParse(arg, System.Globalization.NumberStyles.Float,
+                                 System.Globalization.CultureInfo.InvariantCulture, out var rate))
+                    {
+                        p.SetRate(Math.Clamp(rate, 0.5f, 2f));
+                        audio.Flush(); // the sound queued at the old speed
+                    }
+
+                    break;
                 case "chapter_n":
                     p.NextChapter();
                     break;
