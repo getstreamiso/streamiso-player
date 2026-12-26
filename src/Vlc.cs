@@ -54,12 +54,19 @@ sealed class Vlc : IDisposable
     /// <summary>libVLC could not go on playing the disc.</summary>
     public event Action? Failed;
 
-    public Vlc(Settings settings)
+    static readonly Lazy<bool> Loaded = new(() =>
     {
         // LibVLCSharp looks for "libvlc.so", which only Debian's -dev package has: point it at libvlc.so.5.
         NativeLibrary.SetDllImportResolver(typeof(Core).Assembly, (name, assembly, path) =>
             name == "libvlc" && NativeLibrary.TryLoad("libvlc.so.5", assembly, path, out var handle) ? handle : IntPtr.Zero);
         Core.Initialize();
+        return true;
+    });
+
+    /// <summary>One for each session, each with its own libVLC.</summary>
+    public Vlc(Settings settings)
+    {
+        _ = Loaded.Value; // once for all the sessions
 
         formatCb = Format;
         cleanupCb = (ref IntPtr _) => { };

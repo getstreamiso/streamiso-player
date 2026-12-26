@@ -37,7 +37,7 @@ sealed class Launcher
         this.settings = settings;
         this.vlc = vlc;
         this.audio = audio;
-        commandFile = Path.Combine(Path.GetDirectoryName(settings.StateFile) ?? ".", "command");
+        commandFile = settings.CommandFile;
         vlc.Failed += () => failed = true;
     }
 
@@ -48,7 +48,7 @@ sealed class Launcher
     {
         lastCommand = ReadLine(commandFile); // a command written before this start belongs to an earlier disc
         new Thread(() => Run(stop)) { IsBackground = true, Name = "launcher" }.Start();
-        Log.Write($"watching {settings.StateFile}");
+        Log.Write($"session {settings.Session}: watching {settings.StateFile}");
     }
 
     void Run(CancellationToken stop)
@@ -260,15 +260,11 @@ sealed class Launcher
     }
 
     // The audio and subtitle languages of a Blu-ray's main title, for the catalog's track lists: with menus,
-    // VLC names every track after the disc's first clip. Written to PLAYER_INFO/bluray-tracks.json:
+    // VLC names every track after the disc's first clip. Written to PLAYER_INFO/<session>/bluray-tracks.json:
     //   {"iso": "<path>", "audio": ["eng", "fra", ...], "subtitles": ["eng", ...]}
     void BlurayTracks(string iso, string link)
     {
-        if (!Directory.Exists(settings.PlayerInfo))
-        {
-            return;
-        }
-
+        Directory.CreateDirectory(settings.PlayerInfo);
         try
         {
             var start = new ProcessStartInfo("bd_list_titles") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };

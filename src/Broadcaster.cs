@@ -15,6 +15,7 @@ namespace StreamIso.Player;
 ///                                                 └─ PCM ─ HLS
 ///
 /// Each viewer has its own peer connection on one UDP port of RTC_PORTS, and a data channel for the remote.
+/// There is one for each session; the sessions share the ports, and the encoder's threads (see <see cref="Share"/>).
 /// </summary>
 sealed class Broadcaster
 {
@@ -22,8 +23,8 @@ sealed class Broadcaster
     readonly Vlc vlc;
     readonly AudioEncoder opus = new();
     readonly ConcurrentDictionary<RTCPeerConnection, int> viewers = new();
-    readonly object portGate = new();
-    int nextPort;
+    readonly RtcPorts ports;
+    readonly Func<int> playing;
     VideoEncoder? video;
     volatile bool reshape = true;
     volatile bool keyframeWanted;
@@ -36,11 +37,13 @@ sealed class Broadcaster
     /// <summary>The largest picture sent; the catalog sets it (POST /api/room/screen).</summary>
     public (int Width, int Height) Screen { get; set; }
 
-    public Broadcaster(Settings settings, Vlc vlc, AudioClock audio)
+    /// <summary>playing: how many sessions have a disc open now.</summary>
+    public Broadcaster(Settings settings, Vlc vlc, AudioClock audio, RtcPorts ports, Func<int> playing)
     {
         this.settings = settings;
         this.vlc = vlc;
-        nextPort = settings.RtcPortFirst;
+        this.ports = ports;
+        this.playing = playing;
         Screen = (settings.ScreenWidth, settings.ScreenHeight);
         Hls = new Hls(settings);
         vlc.ShapeChanged += () => reshape = true;
@@ -67,6 +70,9 @@ sealed class Broadcaster
 
     public int ViewerCount => viewers.Count;
 
+    /// <summary>The pictures a second this session sends.</summary>
+    public int Fps => settings.Tuning.Fps;
+
     public void Start(CancellationToken stop)
     {
         new Thread(() => Pump(stop)) { IsBackground = true, Name = "frame-pump" }.Start();
@@ -82,7 +88,7 @@ sealed class Broadcaster
         byte[]? black = null;
         while (!stop.IsCancellationRequested)
         {
-            var tuning = settings.Tuning;
+            var tuning = Share(settings.Tuning, playing());
             var period = TimeSpan.FromSeconds(1.0 / tuning.Fps);
             next += period;
             var wait = next - clock.Elapsed;
@@ -154,6 +160,14 @@ sealed class Broadcaster
         Hls.WriteVideo(unit);
     }
 
+    /// <summary>
+    /// The settings' encoder threads split between the sessions playing, at least one each: two discs at once
+    /// encode with half the threads each, so neither takes the whole CPU. A disc opening or closing elsewhere
+    /// starts the encoder again with its new share.
+    /// </summary>
+    public static Tuning Share(Tuning tuning, int playing) =>
+        playing <= 1 ? tuning : tuning with { Threads = Math.Max(1, tuning.Threads / playing) };
+
     static byte[] Black(int width, int height)
     {
         var data = new byte[width * height * 4];
@@ -190,7 +204,7 @@ sealed class Broadcaster
     /// </summary>
     public async Task<string> Answer(string offerSdp, IEnumerable<string> hosts)
     {
-        var port = TakePort();
+        var port = ports.Take();
         var pc = new RTCPeerConnection(new RTCConfiguration(), bindPort: port);
         pc.addTrack(new MediaStreamTrack(new VideoFormat(VideoCodecsEnum.H264, 96, 90000, "packetization-mode=1;profile-level-id=42e01f;level-asymmetry-allowed=1"), MediaStreamStatusEnum.SendOnly));
         pc.addTrack(new MediaStreamTrack(new AudioFormat(AudioCodecsEnum.OPUS, 111, 48000, 2, "minptime=10;useinbandfec=1"), MediaStreamStatusEnum.SendOnly));
@@ -206,6 +220,7 @@ sealed class Broadcaster
                 if (viewers.TryRemove(pc, out _))
                 {
                     pc.close();
+                    ports.Release(port);
                 }
             }
         };
@@ -218,6 +233,7 @@ sealed class Broadcaster
         if (result != SetDescriptionResultEnum.OK)
         {
             pc.close();
+            ports.Release(port);
             throw new InvalidOperationException("offer refused: " + result);
         }
 
@@ -231,30 +247,10 @@ sealed class Broadcaster
             if (pc.connectionState != RTCPeerConnectionState.connected && viewers.TryRemove(pc, out var _))
             {
                 pc.close();
+                ports.Release(port);
             }
         });
         return Candidates(answer.sdp, hosts, port);
-    }
-
-    int TakePort()
-    {
-        lock (portGate)
-        {
-            // SIPSorcery binds RTP to an even port only.
-            var first = settings.RtcPortFirst + settings.RtcPortFirst % 2;
-            var used = viewers.Values.ToHashSet();
-            for (var i = 0; i <= settings.RtcPortLast - first; i += 2)
-            {
-                var port = Math.Max(nextPort + nextPort % 2, first);
-                nextPort = port + 2 > settings.RtcPortLast ? first : port + 2;
-                if (!used.Contains(port))
-                {
-                    return port;
-                }
-            }
-
-            throw new InvalidOperationException("every port of RTC_PORTS is taken");
-        }
     }
 
     static string Candidates(string sdp, IEnumerable<string> hosts, int port)

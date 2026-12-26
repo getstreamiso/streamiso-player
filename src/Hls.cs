@@ -41,7 +41,7 @@ sealed class Hls
             }
 
             Directory.CreateDirectory(settings.HlsDir);
-            var fifo = Path.Combine(Path.GetTempPath(), "hls-audio.pcm");
+            var fifo = Path.Combine(Path.GetTempPath(), $"hls-audio-{settings.Session}.pcm");
             File.Delete(fifo);
             if (mkfifo(fifo, 0x180) != 0) // 0600
             {
