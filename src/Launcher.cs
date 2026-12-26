@@ -156,7 +156,7 @@ sealed class Launcher
         Log.Write($"opening ({mode}): {target}");
         // A plain name for VLC's MRL: the real path may hold any character.
         var ext = Regex.Replace(Path.GetExtension(target).TrimStart('.'), "[^A-Za-z0-9]", "");
-        var link = Path.Combine(Path.GetTempPath(), "current-media." + (ext == "" ? "bin" : ext));
+        var link = Path.Combine(Path.GetTempPath(), $"session-{settings.Session}-media." + (ext == "" ? "bin" : ext)); // each session its own
         File.Delete(link);
         File.CreateSymbolicLink(link, target);
 

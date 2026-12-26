@@ -17,7 +17,12 @@ sealed class Hls
     BlockingCollection<byte[]>? videoQueue;
     BlockingCollection<short[]>? audioQueue;
 
-    public Hls(Settings settings) => this.settings = settings;
+    public Hls(Settings settings)
+    {
+        this.settings = settings;
+        // There from the start: the catalog offers the plain video once it sees the folder.
+        Directory.CreateDirectory(settings.HlsDir);
+    }
 
     public bool Active
     {
