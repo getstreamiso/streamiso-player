@@ -52,11 +52,13 @@ jobs:
             ls /usr/share/java/libbluray-j2se-*.jar
             ! ls /usr/lib/x86_64-linux-gnu/vlc/plugins/codec/libspdif_plugin.so 2>/dev/null'
 
-      - name: The player starts and serves its page
+      - name: The player starts and serves each session's page
         run: |
           docker run -d --name player -p 8080:8080 streamiso-player:test
-          for i in $(seq 1 20); do curl -sf http://localhost:8080/ >/dev/null && break; sleep 1; done
-          curl -sf http://localhost:8080/ | grep -qi '<video' || { docker logs player; exit 1; }
+          for i in $(seq 1 20); do curl -sf http://localhost:8080/1/ >/dev/null && break; sleep 1; done
+          curl -sf http://localhost:8080/1/ | grep -qi '<video' || { docker logs player; exit 1; }
+          curl -sf http://localhost:8080/2/ | grep -qi '<video' || { docker logs player; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/3/)" = 404
 
       - uses: docker/login-action@v3
         if: github.event_name != 'pull_request'
