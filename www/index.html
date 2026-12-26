@@ -24,6 +24,8 @@
 // opened Neko's page before, and this script speaks the postMessage bridge the catalog's player page expects:
 //   to the parent:   {streamiso: true, type: "video-ready" | "audio-state" (ok) | "activity" | "key" (action)}
 //   from the parent: {streamiso: true, type: "start"}: the big start button was clicked (sound is allowed now)
+//                    {streamiso: true, type: "control", allowed}: whether the viewer controls the session (watching
+//                    together); when not, menu keys go to the parent, which asks the catalog, not to the data channel
 // The picture and sound come over WebRTC from the player (one POST with the offer, the answer back); the
 // remote's arrows and OK go back on a data channel, straight to libVLC.
 // Plain ES5 with no library: TV browsers are old (Tizen 5.5 is Chromium 69 and parses nothing newer).
@@ -170,8 +172,11 @@
     try { window.focus(); video.focus(); } catch (e) { /* ignore */ }
   }
 
+  var control = true; // the viewer controls the session, until the parent says otherwise
   window.addEventListener("message", function (e) {
-    if (e.source !== window.parent || !e.data || e.data.streamiso !== true || e.data.type !== "start") return;
+    if (e.source !== window.parent || !e.data || e.data.streamiso !== true) return;
+    if (e.data.type === "control") { control = e.data.allowed !== false; return; }
+    if (e.data.type !== "start") return;
     focusVideo();
     video.muted = false;
     video.volume = 1;
@@ -213,7 +218,8 @@
     417: "forward", 412: "rewind", 413: "stop", 10009: "back", 461: "back"
   };
   var BACK = { BrowserBack: 1, GoBack: 1 };
-  // Menu keys go straight to libVLC on the data channel; while it is not open, through the catalog.
+  // Menu keys go straight to libVLC on the data channel; while it is not open, or the viewer does not control the
+  // session, through the catalog.
   var NAV = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "activate",
               Up: "up", Down: "down", Left: "left", Right: "right",
               38: "up", 40: "down", 37: "left", 39: "right", 13: "activate" };
@@ -228,7 +234,7 @@
     } else if (nav) {
       e.preventDefault();
       activity();
-      if (channel && channel.readyState === "open") channel.send(nav);
+      if (control && channel && channel.readyState === "open") channel.send(nav);
       else send({ type: "key", action: "nav-" + nav });
     } else {
       activity();
