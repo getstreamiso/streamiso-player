@@ -13,9 +13,6 @@ sealed record Settings
     public string HlsDir { get; init; } = "/hls";
     public string WebRoot { get; init; } = "/app/www";
 
-    /// <summary>How many discs may play at once (PLAYER_SESSIONS): a session each, numbered from 1.</summary>
-    public int Sessions { get; init; } = 2;
-
     /// <summary>The session these settings are of ("1", "2"...), "" for the player's own.</summary>
     public string Session { get; init; } = "";
 
@@ -87,7 +84,6 @@ sealed record Settings
         var settings = new Settings
         {
             StateDir = Env("STATE_DIR", "/state"),
-            Sessions = Int("PLAYER_SESSIONS", 2),
             MediaPrefix = Env("MEDIA_PREFIX", "/media/"),
             PlayerInfo = info,
             HlsDir = Env("HLS_DIR", "/hls"),

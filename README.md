@@ -16,10 +16,11 @@ The disc menu's highlights and the subtitles are already drawn into the pictures
 out at the disc's own size with square pixels (a 16:9 NTSC DVD as 854x480), never taller than the size the catalog
 sets (the stream sizes on the settings screen) and never scaled up. Nothing is encoded while nobody watches.
 
-It plays several discs at once: `PLAYER_SESSIONS` sessions (2 unless set), numbered from 1, each with its own libVLC,
-encoder, remote-control port, state files and HLS folder. They share the WebRTC ports, and the encoder threads of the
-settings are split between the sessions playing (two discs: half each, at least one), so each gets its share of the
-CPU. The catalog reads the same `PLAYER_SESSIONS`.
+It plays several discs at once: as many sessions as the catalog's settings say (`sessions` in `state/settings.json`,
+2 until there is one, at most 8), numbered from 1, each with its own libVLC, encoder, remote-control port, state files
+and HLS folder. A session is made as soon as the settings ask for more; none is taken away while the player runs (the
+catalog stops offering the ones past the number). They share the WebRTC ports, and the encoder threads of the settings
+are split between the sessions playing (two discs: half each, at least one), so each gets its share of the CPU.
 
 It is written in C# (.NET 10) with [LibVLCSharp](https://code.videolan.org/videolan/LibVLCSharp) and
 [SIPSorcery](https://github.com/sipsorcery-org/sipsorcery), and runs on Debian 13's libVLC and ffmpeg. Its image,

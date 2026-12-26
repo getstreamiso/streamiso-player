@@ -24,6 +24,9 @@ sealed record Tuning
     public string MenuLanguage { get; init; } = "";
     public string AudioLanguage { get; init; } = "";
     public string SubtitleLanguage { get; init; } = "";
+    public int Sessions { get; init; } = 2;          // discs at once (see Program.cs), at most MaxSessions
+
+    public const int MaxSessions = 8;
 
     /// <summary>libVLC's options for these settings; libVLC takes them when it starts (see Vlc.Rebuild).</summary>
     public string[] VlcOptions()
@@ -155,6 +158,7 @@ sealed record Tuning
             MenuLanguage = Language("menu_language", t.MenuLanguage),
             AudioLanguage = Language("audio_language", t.AudioLanguage),
             SubtitleLanguage = Language("subtitle_language", t.SubtitleLanguage),
+            Sessions = Math.Min(Int("sessions", t.Sessions, 1), MaxSessions),
         };
     }
 }
