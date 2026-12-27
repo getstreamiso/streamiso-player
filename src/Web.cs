@@ -81,7 +81,7 @@ sealed class Web
         try
         {
             var (stream, path) = Route(req.Url!.AbsolutePath);
-            if (stream is null && path != "/api/login")
+            if (stream is null && path != "/api/login" && path != "/api/log")
             {
                 await Reply(ctx, 404, new { message = "not found" });
                 return;
@@ -128,6 +128,16 @@ sealed class Web
                         await Reply(ctx, 401, new { message = "invalid username or password" });
                     }
 
+                    break;
+                case ("GET", "/api/log"):
+                    // the last lines of the player's log, newest first (the admin's token, as the room's calls)
+                    if (req.Headers["Authorization"] is not { } logAuth || !logAuth.StartsWith("Bearer ") || !tokens.ContainsKey(logAuth[7..]))
+                    {
+                        await Reply(ctx, 401, new { message = "no session" });
+                        break;
+                    }
+
+                    await Reply(ctx, 200, new { lines = LogBook.Lines() });
                     break;
                 case (_, var room) when room.StartsWith("/api/room/"):
                     if (req.Headers["Authorization"] is not { } auth || !auth.StartsWith("Bearer ") || !tokens.ContainsKey(auth[7..]))

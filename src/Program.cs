@@ -11,6 +11,7 @@
 
 using StreamIso.Player;
 
+LogBook.Install(); // the last lines, for the catalog's Logs screen (GET /api/log)
 var settings = Settings.FromEnvironment();
 var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
