@@ -202,6 +202,26 @@ sealed class Web
                 Log.Write($"screen {size.Width}x{size.Height}");
                 await Reply(ctx, 200, new { width = size.Width, height = size.Height, rate = stream.Fps });
                 break;
+            case ("GET", "quality"):
+                await Reply(ctx, 200, new { bitrate = stream.BitrateCap });
+                break;
+            case ("POST", "quality"):
+                // {"bitrate": kbit/s}: the most this session sends, 0 for the settings' own
+                var quality = await Body<QualityBody>(ctx);
+                if (quality is null || quality.Bitrate < 0)
+                {
+                    await Reply(ctx, 400, new { message = "bitrate" });
+                    break;
+                }
+
+                if (stream.BitrateCap != quality.Bitrate)
+                {
+                    stream.BitrateCap = quality.Bitrate;
+                    Log.Write(quality.Bitrate > 0 ? $"bit rate at most {quality.Bitrate} kbit/s" : "bit rate of the settings");
+                }
+
+                await Reply(ctx, 200, new { bitrate = stream.BitrateCap });
+                break;
             default:
                 await Reply(ctx, 404, new { message = "not found" });
                 break;
@@ -287,6 +307,8 @@ sealed class Web
     sealed record Login(string? Username, string? Password);
 
     sealed record ScreenSize(int Width, int Height);
+
+    sealed record QualityBody(int Bitrate);
 
     sealed record OfferBody(string? Sdp, string? Password, string? Host);
 }

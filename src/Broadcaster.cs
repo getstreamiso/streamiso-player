@@ -88,7 +88,7 @@ sealed class Broadcaster
         byte[]? black = null;
         while (!stop.IsCancellationRequested)
         {
-            var tuning = Share(settings.Tuning, playing());
+            var tuning = Capped(Share(settings.Tuning, playing()), BitrateCap);
             var period = TimeSpan.FromSeconds(1.0 / tuning.Fps);
             next += period;
             var wait = next - clock.Elapsed;
@@ -167,6 +167,22 @@ sealed class Broadcaster
     /// </summary>
     public static Tuning Share(Tuning tuning, int playing) =>
         playing <= 1 ? tuning : tuning with { Threads = Math.Max(1, tuning.Threads / playing) };
+
+    int bitrateCap;
+
+    /// <summary>
+    /// The most kbit/s this session sends (0: the settings' bit rates): the catalog sets it for the quality of
+    /// whoever opened the disc. Changing it starts the encoder again.
+    /// </summary>
+    public int BitrateCap
+    {
+        get => Volatile.Read(ref bitrateCap);
+        set => Volatile.Write(ref bitrateCap, Math.Max(0, value));
+    }
+
+    /// <summary>The bit rates no higher than cap kbit/s (0: as they are).</summary>
+    public static Tuning Capped(Tuning tuning, int cap) =>
+        cap <= 0 ? tuning : tuning with { Bitrate = Math.Min(tuning.Bitrate, cap), BlurayBitrate = Math.Min(tuning.BlurayBitrate, cap) };
 
     static byte[] Black(int width, int height)
     {
