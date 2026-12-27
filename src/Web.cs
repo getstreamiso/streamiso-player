@@ -203,7 +203,7 @@ sealed class Web
                 await Reply(ctx, 200, new { width = size.Width, height = size.Height, rate = stream.Fps });
                 break;
             case ("GET", "quality"):
-                await Reply(ctx, 200, new { bitrate = stream.BitrateCap });
+                await Reply(ctx, 200, new { bitrate = stream.BitrateCap, network = stream.NetworkCap });
                 break;
             case ("POST", "quality"):
                 // {"bitrate": kbit/s}: the most this session sends, 0 for the settings' own
