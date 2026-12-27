@@ -23,6 +23,9 @@ sealed class Broadcaster
     readonly Vlc vlc;
     readonly AudioEncoder opus = new();
     readonly ConcurrentDictionary<RTCPeerConnection, int> viewers = new();
+    readonly ConcurrentDictionary<RTCPeerConnection, double> losses = new(); // each viewer's last share lost
+    readonly Adapt adapt = new();
+    int sendingRate, fullRate; // kbit/s: what the encoder sends now, and what it would with no network limit
     readonly RtcPorts ports;
     readonly Func<int> playing;
     VideoEncoder? video;
@@ -88,7 +91,8 @@ sealed class Broadcaster
         byte[]? black = null;
         while (!stop.IsCancellationRequested)
         {
-            var tuning = Capped(Share(settings.Tuning, playing()), BitrateCap);
+            var full = Capped(Share(settings.Tuning, playing()), BitrateCap);
+            var tuning = Capped(full, adapt.Cap);
             var period = TimeSpan.FromSeconds(1.0 / tuning.Fps);
             next += period;
             var wait = next - clock.Elapsed;
@@ -138,6 +142,8 @@ sealed class Broadcaster
                     keyframeWanted = false;
                     video?.Dispose();
                     video = new VideoEncoder(tuning, width, height, outWidth, outHeight);
+                    Volatile.Write(ref sendingRate, outHeight > 720 ? tuning.BlurayBitrate : tuning.Bitrate);
+                    Volatile.Write(ref fullRate, outHeight > 720 ? full.BlurayBitrate : full.Bitrate);
                     video.AccessUnit += Send;
                 }
             }
@@ -179,6 +185,9 @@ sealed class Broadcaster
         get => Volatile.Read(ref bitrateCap);
         set => Volatile.Write(ref bitrateCap, Math.Max(0, value));
     }
+
+    /// <summary>The most kbit/s the viewers' network takes now (0: no limit of its own).</summary>
+    public int NetworkCap => adapt.Cap;
 
     /// <summary>The bit rates no higher than cap kbit/s (0: as they are).</summary>
     public static Tuning Capped(Tuning tuning, int cap) =>
@@ -238,6 +247,30 @@ sealed class Broadcaster
                     pc.close();
                     ports.Release(port);
                 }
+
+                losses.TryRemove(pc, out _);
+                if (viewers.IsEmpty)
+                {
+                    adapt.Reset();
+                }
+            }
+        };
+        pc.OnReceiveReport += (_, media, report) =>
+        {
+            // the browser's receiver report: the share of the video's packets lost since its last one
+            if (media != SDPMediaTypesEnum.video || report.ReceiverReport?.ReceptionReports is not { Count: > 0 } samples)
+            {
+                return;
+            }
+
+            losses[pc] = samples.Max(s => s.FractionLost) / 256.0;
+            var worst = losses.Values.DefaultIfEmpty(0).Max();
+            var rate = Volatile.Read(ref sendingRate);
+            if (rate > 0 && adapt.Report(worst, rate, Volatile.Read(ref fullRate), DateTime.UtcNow) is { } cap)
+            {
+                Log.Write(cap > 0
+                    ? $"network: {worst:P0} of the packets lost, bit rate down to {cap} kbit/s"
+                    : "network: clean again, bit rate back to the settings'");
             }
         };
         pc.ondatachannel += channel =>
