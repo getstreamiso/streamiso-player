@@ -8,7 +8,8 @@ namespace StreamIso.Player;
 /// <summary>
 /// Opens what the catalog asks for. It watches two files:
 ///   state/<n>/current   (its session's) a plain ISO path (a DVD, with menus), or "&lt;mode&gt;:&lt;path&gt;":
-///                     bluray:&lt;iso&gt;   a Blu-ray image with its menus (libbluray; BD-J in Java)
+///                     bluray:&lt;iso&gt;   a Blu-ray image with its menus (libbluray; BD-J in Java); with the option
+///                                     menus=off, its main title without them (DLNA, whose players cannot use menus)
 ///                     cd-s16l:&lt;bin&gt;  a raw audio CD image, little-endian samples (cd-s16b: big-endian)
 ///                     file:&lt;path&gt;    an ordinary audio file (CUE sheets that point at WAV/FLAC)
 ///                   empty or missing: close the disc.
@@ -168,6 +169,11 @@ sealed class Launcher
                 BlurayTracks(target, link);
                 mrl = "bluray://" + link;
                 options.Add(":start-paused");
+                if (lines.Skip(1).Contains("menus=off"))
+                {
+                    options.Add(":no-bluray-menu");
+                }
+
                 break;
             case "cd":
                 mrl = "file://" + link;
