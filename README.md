@@ -61,9 +61,10 @@ Each session `<n>` has its own:
 
 - **Clicks and taps on DVD menu buttons** do nothing: libVLC has no call for a click in a disc menu. The keyboard, the
   remote and the catalog's menu pad work.
-- **Blu-ray is untested with this player.** BD-J menus (Java 11 is in the image) may not show through libVLC's memory
-  output; VLC drew them only with its OpenGL output. The Blu-ray top menu has no libVLC call: `menu-title` opens the
-  pop-up menu instead.
+- **Blu-ray menus** (BD-J, Java 11 is in the image) start and are drawn, with a blending module built for it (see the
+  Dockerfile). A disc whose menu checks its BD+ protection, copied without the BD+ files, shows only its own "your
+  player requires an update" notice. The Blu-ray top menu has no libVLC call: `menu-title` opens the pop-up menu
+  instead.
 - **Tizen 5.5 TVs** (such as the TU7020): the app spoke Neko's own websocket protocol on them, because Neko's page needed
   a newer browser. The stream page is plain ES5, so the app should always embed it instead; that change belongs to
   streamiso-tizen.

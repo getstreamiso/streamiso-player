@@ -11,12 +11,29 @@ RUN dotnet publish -c Release -r linux-x64 --self-contained --no-restore -o /out
 # the disc's BD-Live check, before the menu.
 FROM eclipse-temurin:11-jre AS java
 
+# VLC's blending module, with one more format: a Blu-ray's Java menu comes as BGRA, which VLC 3 blends only in its
+# OpenGL output; here the pictures go to memory, and the menu was dropped ("no matching alpha blending routine").
+FROM debian:trixie-slim AS blend
+RUN set -eux; \
+    sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends g++ dpkg-dev libvlccore-dev; \
+    cd /tmp; \
+    apt-get source --download-only vlc; \
+    tar -xf vlc_*.orig.tar.xz --wildcards --strip-components=3 '*/modules/video_filter/blend.cpp' '*/modules/video_filter/filter_picture.h'; \
+    sed -i -E 's/^( *)\{ csp, VLC_CODEC_RGBA, Blend<picture, CPictureRGBA, (.*)$/&\n\1{ csp, VLC_CODEC_BGRA, Blend<picture, CPictureBGRA, \2/' blend.cpp; \
+    test "$(grep -c 'VLC_CODEC_BGRA, Blend' blend.cpp)" = 2; \
+    g++ -O2 -fPIC -shared -std=gnu++17 -D__PLUGIN__ -DMODULE_STRING='"blend"' -D_FILE_OFFSET_BITS=64 '-DN_(x)=x' '-D_(x)=x' \
+        -I/usr/include/vlc/plugins blend.cpp -o /libblend_plugin.so -lvlccore
+
 # Debian 13: libVLC 3.0 with libdvdnav and libbluray, ffmpeg with x264.
 FROM debian:trixie-slim
 RUN set -eux; \
     apt-get update; \
     # libbluray-bin: bd_list_titles, which tells the catalog a Blu-ray's audio and subtitle languages
-    apt-get install -y --no-install-recommends libvlc5 vlc-plugin-base ffmpeg libbluray-bin ca-certificates; \
+    apt-get install -y --no-install-recommends libvlc5 vlc-plugin-base ffmpeg libbluray-bin ca-certificates \
+        # Java's AWT, which draws the Blu-ray menus, needs them: without libXtst no BD-J disc opens
+        libxtst6 fontconfig fonts-dejavu-core; \
     # The BD-J module is two .jar files; installing the package would also pull Debian's Java 21.
     cd /tmp; \
     apt-get download libbluray-bdj; \
@@ -29,7 +46,10 @@ RUN set -eux; \
 COPY --from=java /opt/java/openjdk /opt/java
 # libbluray looks for Java here
 ENV JAVA_HOME=/opt/java
-RUN /opt/java/bin/java -version
+RUN /opt/java/bin/java -version; \
+    # AWT finds all its libraries (libjvm.so is Java's own, loaded before them)
+    ! ldd /opt/java/lib/libawt_xawt.so /opt/java/lib/libfontmanager.so | grep 'not found' | grep -v libjvm.so
+COPY --from=blend /libblend_plugin.so /usr/lib/x86_64-linux-gnu/vlc/plugins/video_filter/libblend_plugin.so
 
 COPY --from=build /out /app
 COPY www /app/www
