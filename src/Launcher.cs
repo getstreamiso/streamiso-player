@@ -213,6 +213,7 @@ sealed class Launcher
     {
         var old = settings.Tuning;
         var tuning = Tuning.Read(settings.TuningFile, old);
+        Gpu.Check(tuning); // again, when it was off or failed
         if (tuning == old)
         {
             return;

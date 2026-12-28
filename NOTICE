@@ -13,5 +13,7 @@ This product includes or depends on the following third-party software, each und
   Concentus (https://github.com/lostromb/concentus), BSD 3-Clause, for WebRTC and Opus
 - FFmpeg and x264 (https://ffmpeg.org, https://www.videolan.org/developers/x264.html), GPL 2.0 or later,
   installed from Debian in the image and run as separate programs
+- Intel Media Driver for VAAPI (https://github.com/intel/media-driver), MIT and BSD 3-Clause, with Intel's
+  prebuilt shaders, installed from Debian's non-free section in the image (amd64)
 - OpenJDK 11 from Eclipse Temurin (https://adoptium.net), GPL 2.0 with the Classpath Exception, copied
   into the image for Blu-ray menus (BD-J)
