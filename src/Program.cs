@@ -17,6 +17,8 @@ var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 AppDomain.CurrentDomain.ProcessExit += (_, _) => stop.Cancel();
 
+Gpu.Start(settings);
+
 var ports = new RtcPorts(settings.RtcPortFirst, settings.RtcPortLast);
 var gate = new object();
 var launchers = new List<Launcher>();

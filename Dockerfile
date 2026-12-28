@@ -26,12 +26,16 @@ RUN set -eux; \
     g++ -O2 -fPIC -shared -std=gnu++17 -D__PLUGIN__ -DMODULE_STRING='"blend"' -D_FILE_OFFSET_BITS=64 '-DN_(x)=x' '-D_(x)=x' \
         -I/usr/include/vlc/plugins blend.cpp -o /libblend_plugin.so -lvlccore
 
-# Debian 13: libVLC 3.0 with libdvdnav and libbluray, ffmpeg with x264.
+# Debian 13: libVLC 3.0 with libdvdnav and libbluray, ffmpeg with x264, and Intel's VA-API driver, for encoding on
+# the graphics chip (src/Gpu.cs). The non-free build on purpose: the free one lacks the chip's scaling and bit rate
+# control, so nothing can be encoded with it on chips such as Gemini Lake.
 FROM debian:trixie-slim
 RUN set -eux; \
+    sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources; \
     apt-get update; \
     # libbluray-bin: bd_list_titles, which tells the catalog a Blu-ray's audio and subtitle languages
     apt-get install -y --no-install-recommends libvlc5 vlc-plugin-base ffmpeg libbluray-bin ca-certificates \
+        $([ "$(dpkg --print-architecture)" != amd64 ] || echo intel-media-va-driver-non-free) \
         # Java's AWT, which draws the Blu-ray menus, needs them: without libXtst no BD-J disc opens
         libxtst6 fontconfig fonts-dejavu-core; \
     # The BD-J module is two .jar files; installing the package would also pull Debian's Java 21.

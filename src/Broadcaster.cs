@@ -93,6 +93,7 @@ sealed class Broadcaster
         {
             var full = Capped(Share(settings.Tuning, playing()), BitrateCap);
             var tuning = Capped(full, adapt.Cap);
+            var gpu = Gpu.Use(tuning);
             var period = TimeSpan.FromSeconds(1.0 / tuning.Fps);
             next += period;
             var wait = next - clock.Elapsed;
@@ -127,7 +128,7 @@ sealed class Broadcaster
             }
 
             // The aspect can arrive after the first pictures: look again now and then.
-            if (reshape || ++tick % tuning.Fps == 0 || video is null || keyframeWanted || video.Tuning != tuning)
+            if (reshape || ++tick % tuning.Fps == 0 || video is null || keyframeWanted || video.Tuning != tuning || video.Gpu != gpu)
             {
                 reshape = false;
                 if (aspect == 0)
@@ -137,18 +138,21 @@ sealed class Broadcaster
 
                 var (outWidth, outHeight) = OutputSize(width, height, aspect, Screen.Height);
                 if (keyframeWanted || video is null || video.Width != width || video.Height != height
-                    || video.OutWidth != outWidth || video.OutHeight != outHeight || video.Tuning != tuning)
+                    || video.OutWidth != outWidth || video.OutHeight != outHeight || video.Tuning != tuning || video.Gpu != gpu)
                 {
                     keyframeWanted = false;
                     video?.Dispose();
-                    video = new VideoEncoder(tuning, width, height, outWidth, outHeight);
+                    video = new VideoEncoder(tuning, width, height, outWidth, outHeight, gpu);
                     Volatile.Write(ref sendingRate, outHeight > 720 ? tuning.BlurayBitrate : tuning.Bitrate);
                     Volatile.Write(ref fullRate, outHeight > 720 ? full.BlurayBitrate : full.Bitrate);
                     video.AccessUnit += Send;
                 }
             }
 
-            video!.Write(pixels);
+            if (!video!.Write(pixels) && video.Gpu && video.Stopped)
+            {
+                Gpu.Failed(); // the next picture starts an encoder on the CPU
+            }
         }
     }
 

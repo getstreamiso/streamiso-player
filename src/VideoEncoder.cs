@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace StreamIso.Player;
 
 /// <summary>
-/// Encodes pictures to H.264 with ffmpeg (x264 with zero-latency settings) and hands out one
+/// Encodes pictures to H.264 with ffmpeg (on the graphics chip, or x264 with zero-latency settings) and hands out one
 /// access unit (one encoded picture, Annex B) at a time. The stored picture (720x480 or 720x576) is scaled to
 /// square pixels at its display aspect, so the browser shows it with the right shape.
 /// </summary>
@@ -15,13 +15,14 @@ sealed class VideoEncoder : IDisposable
     /// <summary>Called with each encoded picture.</summary>
     public event Action<byte[]>? AccessUnit;
 
-    public VideoEncoder(Tuning tuning, int width, int height, int outWidth, int outHeight)
+    public VideoEncoder(Tuning tuning, int width, int height, int outWidth, int outHeight, bool gpu)
     {
         Width = width;
         Height = height;
         OutWidth = outWidth;
         OutHeight = outHeight;
         Tuning = tuning;
+        Gpu = gpu;
         var fps = tuning.Fps.ToString();
         var bitrate = (outHeight > 720 ? tuning.BlurayBitrate : tuning.Bitrate) + "k";
         var keyint = (tuning.KeyInterval > 0 ? tuning.KeyInterval : tuning.Fps).ToString();
@@ -33,20 +34,17 @@ sealed class VideoEncoder : IDisposable
             UseShellExecute = false,
         };
 
-        foreach (var arg in new[]
-        {
-            "-hide_banner", "-loglevel", "error",
+        foreach (var arg in (string[])
+        [
+            "-hide_banner", "-loglevel", "error", .. gpu ? new[] { "-vaapi_device", StreamIso.Player.Gpu.Device } : [],
             "-f", "rawvideo", "-pix_fmt", "bgra", "-s", $"{width}x{height}", "-r", fps, "-i", "pipe:0",
-            "-vf", $"scale={outWidth}:{outHeight}:flags=bicubic,setsar=1,format=yuv420p",
-            // x264's "baseline" is what WebRTC calls constrained baseline (42e0xx), which every browser decodes.
-            "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", tuning.Profile,
-            "-threads", tuning.Threads.ToString(),
+            "-vf", gpu ? GpuFilter(outWidth, outHeight) : $"scale={outWidth}:{outHeight}:flags=bicubic,setsar=1,format=yuv420p",
+            .. gpu ? GpuOptions(tuning, StreamIso.Player.Gpu.LowPower) : CpuOptions(tuning),
             // A keyframe every second with its SPS/PPS, so a viewer who joins late starts within a second.
-            // AUD NAL units mark where each picture starts.
-            "-g", keyint, "-x264-params", "repeat-headers=1:aud=1:scenecut=0",
+            "-g", keyint,
             "-b:v", bitrate, "-maxrate", bitrate, "-bufsize", bitrate,
             "-f", "h264", "pipe:1",
-        })
+        ])
         {
             start.ArgumentList.Add(arg);
         }
@@ -54,8 +52,29 @@ sealed class VideoEncoder : IDisposable
         ffmpeg = Process.Start(start) ?? throw new InvalidOperationException("ffmpeg did not start");
         reader = new Thread(ReadAccessUnits) { IsBackground = true, Name = "h264-reader" };
         reader.Start();
-        Console.WriteLine($"encoder: {width}x{height} -> {outWidth}x{outHeight} H.264 {bitrate} at {fps} fps");
+        Console.WriteLine($"encoder: {width}x{height} -> {outWidth}x{outHeight} H.264 {bitrate} at {fps} fps on the {(gpu ? "graphics chip" : "CPU")}");
+        StreamIso.Player.Gpu.Started(gpu);
     }
+
+    // AUD NAL units mark where each picture starts (see ReadAccessUnits). x264's "baseline" is what WebRTC calls
+    // constrained baseline (42e0xx), which every browser decodes.
+    static string[] CpuOptions(Tuning tuning) =>
+    [
+        "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", tuning.Profile,
+        "-threads", tuning.Threads.ToString(), "-x264-params", "repeat-headers=1:aud=1:scenecut=0",
+    ];
+
+    /// <summary>The picture goes to the chip as it is: the chip scales it and converts its colors.</summary>
+    public static string GpuFilter(int outWidth, int outHeight) =>
+        $"hwupload,scale_vaapi={outWidth}:{outHeight}:format=nv12:out_color_matrix=smpte170m:out_range=tv,setsar=1";
+
+    /// <summary>One picture in, one out: no B-frames and no queue, each keyframe with its SPS/PPS.</summary>
+    public static string[] GpuOptions(Tuning tuning, bool lowPower) =>
+    [
+        "-c:v", "h264_vaapi", "-low_power", lowPower ? "1" : "0",
+        "-profile:v", tuning.Profile == "baseline" ? "constrained_baseline" : tuning.Profile,
+        "-bf", "0", "-async_depth", "1", "-idr_interval", "0", "-aud", "1",
+    ];
 
     public int Width { get; }
 
@@ -67,6 +86,12 @@ sealed class VideoEncoder : IDisposable
 
     /// <summary>The settings it encodes with: another disc may bring other ones.</summary>
     public Tuning Tuning { get; }
+
+    /// <summary>Whether the graphics chip encodes, not the CPU.</summary>
+    public bool Gpu { get; }
+
+    /// <summary>ffmpeg stopped by itself: nothing more comes from this encoder.</summary>
+    public bool Stopped => ffmpeg.HasExited;
 
     public bool Write(byte[] bgra)
     {

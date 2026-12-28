@@ -11,12 +11,14 @@ namespace StreamIso.Player;
 sealed record Tuning
 {
     static readonly string[] Profiles = ["baseline", "main", "high"];
+    static readonly string[] Encoders = ["auto", "gpu", "cpu"];
     static readonly string[] DeinterlaceModes =
         ["discard", "blend", "mean", "bob", "linear", "x", "yadif", "yadif2x", "phosphor", "ivtc", "off"];
 
     public int Fps { get; init; } = 30;
     public int Bitrate { get; init; } = 4000;        // kbit/s, pictures up to 720 lines
     public int BlurayBitrate { get; init; } = 8000;  // kbit/s, taller pictures
+    public string Encoder { get; init; } = "auto";   // auto and gpu: the graphics chip when it works (see Gpu.cs)
     public int Threads { get; init; } = 4;
     public int KeyInterval { get; init; }            // frames; 0: one a second
     public string Profile { get; init; } = "baseline";
@@ -151,6 +153,7 @@ sealed record Tuning
             Fps = Int("fps", t.Fps, 1),
             Bitrate = Int("bitrate", t.Bitrate, 1),
             BlurayBitrate = Int("bluray_bitrate", t.BlurayBitrate, 1),
+            Encoder = Choice("encoder", t.Encoder, Encoders),
             Threads = Int("threads", t.Threads, 1),
             KeyInterval = Int("keyint", t.KeyInterval, 0),
             Profile = Choice("profile", t.Profile, Profiles),

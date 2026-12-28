@@ -38,7 +38,7 @@ Each session `<n>` has its own:
 |---|---|
 | `state/<n>/current`: the disc to open (ISO, `bluray:`, `cd-s16l:`, `cd-s16b:`, `file:`; empty closes it), then a DVD's options a line each (`menu-language=`, `audio-language=`, `sub-language=`: the languages chosen for the disc). Paths only under `/media/`; every disc opens paused; reopened up to 3 times if libVLC fails; Blu-ray track languages written to `/info/<n>/bluray-tracks.json` | `src/Launcher.cs` |
 | `state/<n>/command`: `popup`, `menu-title` (the menus the remote-control port cannot open: a Blu-ray's pop-up menu, a DVD's main menu) | `src/Launcher.cs` |
-| `state/settings.json` (one for all the sessions): frames per second, bit rates, encoder threads (split between the sessions playing), key frames, H.264 profile, deinterlacing and the DVD languages, written by the catalog from its settings screen. Read before each disc; libVLC starts again when the deinterlacing or a language changed. Without the file, the environment variables of the same names (`STREAM_FPS`, ...) | `src/Launcher.cs`, `src/Tuning.cs` |
+| `state/settings.json` (one for all the sessions): frames per second, bit rates, what encodes the video (`encoder`: `auto`, `gpu`, `cpu`), encoder threads (split between the sessions playing), key frames, H.264 profile, deinterlacing and the DVD languages, written by the catalog from its settings screen. Read before each disc; libVLC starts again when the deinterlacing or a language changed. Without the file, the environment variables of the same names (`STREAM_FPS`, ...) | `src/Launcher.cs`, `src/Tuning.cs` |
 | Port 4211 + `<n>` (4212, 4213...): VLC's rc commands and reply texts, as the catalog's `internal/adapters/vlc` reads them, and `rate` (the speed, 0.5 to 2, the sound stretched to it). Closed while no disc is open | `src/Rc.cs` |
 | Port 8080 (`PLAYER_PORT` outside), under `/<n>/`: the stream page, `POST /<n>/api/webrtc/offer` (open to any origin, for the TV apps' own client), and the admin calls of Neko's API the catalog uses (`/api/login`, also without a session; `/<n>/api/room/broadcast[/start,/stop]` with HLS in `/hls/<n>`, `/<n>/api/room/screen`, `/<n>/api/room/quality` (the most kbit/s the session sends); `GET /api/log`, the last 1000 lines of the log for the catalog's Logs screen) | `src/Web.cs`, `www/index.html` |
 | UDP 52000-52100, for all the sessions: WebRTC media, one even port per viewer, offered on every address of `SERVER_IP` | `src/Broadcaster.cs` |
@@ -50,7 +50,8 @@ Each session `<n>` has its own:
 | `src/Tuning.cs` | The stream and DVD settings, from `state/settings.json`, each checked |
 | `src/Vlc.cs` | libVLC with memory output: pictures, sound, the display aspect |
 | `src/AudioClock.cs` | A steady 20 ms of sound (silence when there is none), each sample at its time, so it keeps with the picture; and the volume |
-| `src/VideoEncoder.cs` | ffmpeg with x264, one encoded picture at a time |
+| `src/VideoEncoder.cs` | ffmpeg on the graphics chip (VA-API) or with x264, one encoded picture at a time |
+| `src/Gpu.cs` | Looks for the graphics chip and tests it, at the start and before a disc while it does not work; the CPU encodes when it fails. Writes `/info/encoder.json` for the catalog: `gpu` (`ok`, `failed`, `none`, `off`) and `in_use` (`gpu`, `cpu`) |
 | `src/AudioEncoder.cs` | Opus |
 | `src/Broadcaster.cs` | The frame pump and the WebRTC viewers, and the encoder threads' share |
 | `src/Adapt.cs` | Quality that follows the network: the viewers' RTCP receiver reports of lost packets (the worst viewer's) lower the session's bit rate to 70% (5% lost twice in a row, 4 s apart at least, never below 500 kbit/s); 20 s without losses bring it up 30% a step, back to the settings' (or the catalog's cap). Each change starts the encoder again, a hiccup under a second; `GET /<n>/api/room/quality` gives it as `network`. The plain video (HLS) has no reports and is left alone |
@@ -68,6 +69,12 @@ Each session `<n>` has its own:
 - **Tizen 5.5 TVs** (such as the TU7020): the app spoke Neko's own websocket protocol on them, because Neko's page needed
   a newer browser. The stream page is plain ES5, so the app should always embed it instead; that change belongs to
   streamiso-tizen.
+
+## Graphics chip
+
+The image has Intel's VA-API driver. The container needs the chip's device: mount `/dev/dri` and allow it with
+`device_cgroup_rules: ["c 226:* rmw"]` (or `--device /dev/dri`, with which the container does not start on a server that
+has none). StreamISO's README has [the whole guide](https://github.com/getstreamiso/streamiso#graphics-chip).
 
 ## Debugging
 
