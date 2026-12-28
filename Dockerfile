@@ -13,18 +13,27 @@ FROM eclipse-temurin:11-jre AS java
 
 # VLC's blending module, with one more format: a Blu-ray's Java menu comes as BGRA, which VLC 3 blends only in its
 # OpenGL output; here the pictures go to memory, and the menu was dropped ("no matching alpha blending routine").
+# And its DVD module, patched (vlc/dvdnav-title-menus.patch): VLC marks a menu's button only in the disc's menus, and
+# some discs (Peter Pan's second one) keep their menus in a title, where no button showed as selected.
 FROM debian:trixie-slim AS blend
+COPY vlc/dvdnav-title-menus.patch /
 RUN set -eux; \
     sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources; \
     apt-get update; \
-    apt-get install -y --no-install-recommends g++ dpkg-dev libvlccore-dev; \
+    apt-get install -y --no-install-recommends g++ dpkg-dev patch libvlccore-dev libdvdnav-dev libdvdread-dev; \
     cd /tmp; \
     apt-get source --download-only vlc; \
     tar -xf vlc_*.orig.tar.xz --wildcards --strip-components=3 '*/modules/video_filter/blend.cpp' '*/modules/video_filter/filter_picture.h'; \
     sed -i -E 's/^( *)\{ csp, VLC_CODEC_RGBA, Blend<picture, CPictureRGBA, (.*)$/&\n\1{ csp, VLC_CODEC_BGRA, Blend<picture, CPictureBGRA, \2/' blend.cpp; \
     test "$(grep -c 'VLC_CODEC_BGRA, Blend' blend.cpp)" = 2; \
     g++ -O2 -fPIC -shared -std=gnu++17 -D__PLUGIN__ -DMODULE_STRING='"blend"' -D_FILE_OFFSET_BITS=64 '-DN_(x)=x' '-D_(x)=x' \
-        -I/usr/include/vlc/plugins blend.cpp -o /libblend_plugin.so -lvlccore
+        -I/usr/include/vlc/plugins blend.cpp -o /libblend_plugin.so -lvlccore; \
+    mkdir vlc; tar -xf vlc_*.orig.tar.xz -C vlc --strip-components=1; cd vlc; \
+    patch -p1 < /dvdnav-title-menus.patch; \
+    cd modules/access; \
+    gcc -O2 -fPIC -shared -std=gnu11 -D__PLUGIN__ -DMODULE_STRING='"dvdnav"' -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE \
+        '-DN_(x)=x' '-D_(x)=x' -I/usr/include/vlc/plugins -idirafter ../../include dvdnav.c -o /libdvdnav_plugin.so \
+        -ldvdnav -ldvdread -lvlccore
 
 # Debian 13: libVLC 3.0 with libdvdnav and libbluray, ffmpeg with x264, and Intel's VA-API driver, for encoding on
 # the graphics chip (src/Gpu.cs). The non-free build on purpose: the free one lacks the chip's scaling and bit rate
@@ -54,6 +63,7 @@ RUN /opt/java/bin/java -version; \
     # AWT finds all its libraries (libjvm.so is Java's own, loaded before them)
     ! ldd /opt/java/lib/libawt_xawt.so /opt/java/lib/libfontmanager.so | grep 'not found' | grep -v libjvm.so
 COPY --from=blend /libblend_plugin.so /usr/lib/x86_64-linux-gnu/vlc/plugins/video_filter/libblend_plugin.so
+COPY --from=blend /libdvdnav_plugin.so /usr/lib/x86_64-linux-gnu/vlc/plugins/access/libdvdnav_plugin.so
 
 COPY --from=build /out /app
 COPY www /app/www
