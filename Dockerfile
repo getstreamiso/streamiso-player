@@ -18,7 +18,10 @@ FROM eclipse-temurin:11-jre AS java
 # vlc/dvdnav-stills.patch mends two more things: a menu opened from a title chosen on the disc's page stopped the disc
 # (Music and Lyrics), and a still picture that follows moving ones showed only when its sound was over (the game of
 # Disney's Fables). vlc/dvdnav-first-play.patch: a disc whose menus open only after its own first program, which VLC
-# skips, opened in the film, with no way to its menus (Acquaria). And its Blu-ray module (vlc/bluray-menu-layer.patch): a disc opened with its Java menus keeps their
+# skips, opened in the film, with no way to its menus (Acquaria). vlc/dvdnav-menu-buttons.patch: the selected button of an
+# animated menu went out each time the animation started over, and came a moment after the first picture when the disc
+# opened (Scooby-Doo); vlc/spudec-first-picture.patch, in its DVD subtitles module, is for the latter too. And its
+# Blu-ray module (vlc/bluray-menu-layer.patch): a disc opened with its Java menus keeps their
 # layer over the film, as large as it and empty, and VLC blended all of it into each picture: too much for a small
 # server. Now only the part that shows is blended.
 FROM debian:trixie-slim AS blend
@@ -38,6 +41,8 @@ RUN set -eux; \
     patch -p1 < /dvdnav-title-menus.patch; \
     patch -p1 < /dvdnav-stills.patch; \
     patch -p1 < /dvdnav-first-play.patch; \
+    patch -p1 < /dvdnav-menu-buttons.patch; \
+    patch -p1 < /spudec-first-picture.patch; \
     patch -p1 < /bluray-menu-layer.patch; \
     cd modules/access; \
     gcc -O2 -fPIC -shared -std=gnu11 -D__PLUGIN__ -DMODULE_STRING='"dvdnav"' -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE \
@@ -45,7 +50,10 @@ RUN set -eux; \
         -ldvdnav -ldvdread -lvlccore; \
     gcc -O2 -fPIC -shared -std=gnu11 -D__PLUGIN__ -DMODULE_STRING='"libbluray"' -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE \
         -DHAVE_GETMNTENT_R '-DN_(x)=x' '-D_(x)=x' -I/usr/include/vlc/plugins -idirafter ../../include bluray.c \
-        -o /liblibbluray_plugin.so -lbluray -lvlccore
+        -o /liblibbluray_plugin.so -lbluray -lvlccore; \
+    cd ../codec/spudec; \
+    gcc -O2 -fPIC -shared -std=gnu11 -D__PLUGIN__ -DMODULE_STRING='"spudec"' -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE \
+        '-DN_(x)=x' '-D_(x)=x' -I/usr/include/vlc/plugins spudec.c parse.c -o /libspudec_plugin.so -lvlccore
 
 # Debian 13: libVLC 3.0 with libdvdnav and libbluray, ffmpeg with x264, and Intel's VA-API driver, for encoding on
 # the graphics chip (src/Gpu.cs). The non-free build on purpose: the free one lacks the chip's scaling and bit rate
@@ -77,6 +85,7 @@ RUN /opt/java/bin/java -version; \
 COPY --from=blend /libblend_plugin.so /usr/lib/x86_64-linux-gnu/vlc/plugins/video_filter/libblend_plugin.so
 COPY --from=blend /libdvdnav_plugin.so /usr/lib/x86_64-linux-gnu/vlc/plugins/access/libdvdnav_plugin.so
 COPY --from=blend /liblibbluray_plugin.so /usr/lib/x86_64-linux-gnu/vlc/plugins/access/liblibbluray_plugin.so
+COPY --from=blend /libspudec_plugin.so /usr/lib/x86_64-linux-gnu/vlc/plugins/codec/libspudec_plugin.so
 
 COPY --from=build /out /app
 COPY www /app/www
