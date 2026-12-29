@@ -73,8 +73,8 @@ sealed class Broadcaster
 
     public int ViewerCount => viewers.Count;
 
-    /// <summary>The pictures a second this session sends.</summary>
-    public int Fps => settings.Tuning.Fps;
+    /// <summary>The most pictures a second this session sends.</summary>
+    public int Fps => settings.Tuning.MostFps;
 
     public void Start(CancellationToken stop)
     {
@@ -84,9 +84,12 @@ sealed class Broadcaster
     // Without a new picture for this long, the last one is repeated: a still menu, a pause.
     static readonly TimeSpan Still = TimeSpan.FromMilliseconds(100);
 
+    // The pictures a second taken for a disc that does not tell its own, and the most a still one is repeated at.
+    const int UsualFps = 30;
+
     // Feeds the encoder with each picture as libVLC shows it, so a film keeps its own pace: at a fixed 30 a second,
     // one in four of a film's 24 was sent twice, and it moved in jerks. No more than the settings' pictures a second,
-    // and on a still menu the last one again, at that rate. The encoder is replaced when the picture's size, display
+    // when they set a limit, and on a still menu the last one again. The encoder is replaced when the picture's size, display
     // aspect or rate changes. With nobody watching, nothing is encoded.
     void Pump(CancellationToken stop)
     {
@@ -94,15 +97,17 @@ sealed class Broadcaster
         var last = TimeSpan.Zero; // when the last one was sent
         var still = true;
         var looked = TimeSpan.Zero;
-        var rate = 0;
+        var rate = UsualFps;
+        var sent = 0;        // new pictures since the last look at the disc's rate
+        var doubled = false; // a deinterlacer that makes a picture of each field: twice the disc's rate
         byte[]? black = null;
         while (!stop.IsCancellationRequested)
         {
             var full = Capped(Share(settings.Tuning, playing()), BitrateCap);
             var tuning = Capped(full, adapt.Cap);
             var gpu = Gpu.Use(tuning);
-            var period = TimeSpan.FromSeconds(1.0 / tuning.Fps);
-            var wait = last + (still ? period : Still) - Vlc.Now;
+            var period = TimeSpan.FromSeconds(1.0 / tuning.MostFps);
+            var wait = last + (still ? TimeSpan.FromSeconds(1.0 / Math.Min(rate, UsualFps)) : Still) - Vlc.Now;
             var fresh = vlc.WaitPicture(wait > TimeSpan.Zero ? wait : TimeSpan.Zero);
             if (fresh && Vlc.Now < slot - period * 0.4)
             {
@@ -110,6 +115,7 @@ sealed class Broadcaster
             }
 
             still = !fresh;
+            sent += fresh ? 1 : 0;
             last = Vlc.Now;
             // A picture late by up to half its time does not cost the next one its place.
             slot = (slot > last - period * 0.5 ? slot : last - period * 0.5) + period;
@@ -144,15 +150,19 @@ sealed class Broadcaster
             // The aspect can arrive after the first pictures: look again now and then.
             if (reshape || last - looked > TimeSpan.FromSeconds(1) || video is null || keyframeWanted || video.Tuning != tuning || video.Gpu != gpu)
             {
+                var pace = last - looked > TimeSpan.FromSeconds(1) ? sent / (last - looked).TotalSeconds : 0;
+                doubled &= !reshape;
                 reshape = false;
                 looked = last;
-                rate = tuning.Fps;
+                sent = 0;
+                rate = Math.Min(UsualFps, tuning.MostFps);
                 if (aspect == 0)
                 {
                     (aspect, var own) = vlc.Shape();
-                    if (own >= 10 && Math.Round(own) < rate)
+                    if (own >= 10)
                     {
-                        rate = (int)Math.Round(own);
+                        doubled |= pace > own * 1.7;
+                        rate = Math.Min((int)Math.Round(doubled ? own * 2 : own), tuning.MostFps);
                     }
                 }
 

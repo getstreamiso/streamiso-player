@@ -104,7 +104,7 @@ void Grow()
 
 Grow();
 new Web(settings, Stream).Start(stop.Token);
-Log.Write($"ready: {settings.Tuning.Fps} fps, screen {settings.ScreenWidth}x{settings.ScreenHeight}, "
+Log.Write($"ready: {(settings.Tuning.Fps > 0 ? $"at most {settings.Tuning.Fps}" : "the disc's")} fps, screen {settings.ScreenWidth}x{settings.ScreenHeight}, "
     + $"WebRTC on UDP {settings.RtcPortFirst}-{settings.RtcPortLast} at {string.Join(", ", settings.ServerIps)}");
 
 try
