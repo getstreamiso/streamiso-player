@@ -17,7 +17,8 @@ FROM eclipse-temurin:11-jre AS java
 # some discs (Peter Pan's second one) keep their menus in a title, where no button showed as selected.
 # vlc/dvdnav-stills.patch mends two more things: a menu opened from a title chosen on the disc's page stopped the disc
 # (Music and Lyrics), and a still picture that follows moving ones showed only when its sound was over (the game of
-# Disney's Fables). And its Blu-ray module (vlc/bluray-menu-layer.patch): a disc opened with its Java menus keeps their
+# Disney's Fables). vlc/dvdnav-first-play.patch: a disc whose menus open only after its own first program, which VLC
+# skips, opened in the film, with no way to its menus (Acquaria). And its Blu-ray module (vlc/bluray-menu-layer.patch): a disc opened with its Java menus keeps their
 # layer over the film, as large as it and empty, and VLC blended all of it into each picture: too much for a small
 # server. Now only the part that shows is blended.
 FROM debian:trixie-slim AS blend
@@ -36,6 +37,7 @@ RUN set -eux; \
     mkdir vlc; tar -xf vlc_*.orig.tar.xz -C vlc --strip-components=1; cd vlc; \
     patch -p1 < /dvdnav-title-menus.patch; \
     patch -p1 < /dvdnav-stills.patch; \
+    patch -p1 < /dvdnav-first-play.patch; \
     patch -p1 < /bluray-menu-layer.patch; \
     cd modules/access; \
     gcc -O2 -fPIC -shared -std=gnu11 -D__PLUGIN__ -DMODULE_STRING='"dvdnav"' -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE \
