@@ -1,6 +1,6 @@
 # StreamISO's player: libVLC with no window, streamed over WebRTC by the player itself (player/src).
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 COPY src/StreamIso.Player.csproj src/packages.lock.json ./
 RUN dotnet restore -r linux-x64 --locked-mode
@@ -9,7 +9,7 @@ RUN dotnet publish -c Release -r linux-x64 --self-contained --no-restore -o /out
 
 # Java for Blu-ray menus (BD-J, run by libbluray). Java 11 on purpose: with Java 21/25, libbluray 1.3.4 stops at
 # the disc's BD-Live check, before the menu.
-FROM eclipse-temurin:11-jre AS java
+FROM eclipse-temurin:25-jre AS java
 
 # VLC's blending module, with one more format: a Blu-ray's Java menu comes as BGRA, which VLC 3 blends only in its
 # OpenGL output; here the pictures go to memory, and the menu was dropped ("no matching alpha blending routine").
