@@ -13,7 +13,26 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0"
+
+      - name: Tests
+        run: dotnet test tests
+
+      - name: Known vulnerabilities in the packages
+        run: |
+          dotnet list src package --vulnerable --include-transitive | tee vulnerable.txt
+          ! grep -q "has the following vulnerable packages" vulnerable.txt
+
   image:
+    needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
