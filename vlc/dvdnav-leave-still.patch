@@ -1,0 +1,82 @@
+--- a/modules/access/dvdnav.c
++++ b/modules/access/dvdnav.c
+@@ -159,6 +159,7 @@
+     es_out_id_t *title_menu_es; /* see TitleMenuUpdate */
+     block_t *p_still; /* see StillRepeat */
+     bool b_still;
++    bool b_waiting; /* at the end of a cell, for all of it to be shown */
+     bool b_first_play; /* see FirstPlay */
+     bool b_first_menu; /* the disc's own start led to a menu */
+     struct { int32_t i_title, i_pgcn; int i_cell; } cell, spu_cell; /* see ESSubtitleUpdate */
+@@ -198,6 +199,7 @@
+ static void StillRepeat( demux_t * );
+ static void SelectLanguages( demux_t * );
+ static bool FirstPlay( demux_t * );
++static void LeaveStill( demux_t * );
+ 
+ static void DemuxTitles( demux_t * );
+ static void ESSubtitleUpdate( demux_t * );
+@@ -652,6 +654,7 @@
+ 
+         case DEMUX_SET_TITLE:
+             i = va_arg( args, int );
++            LeaveStill( p_demux );
+             if( i == 0 && dvdnav_menu_call( p_sys->dvdnav, DVD_MENU_Root )
+                   != DVDNAV_STATUS_OK
+              && !( p_sys->b_first_menu && FirstPlay( p_demux ) ) )
+@@ -678,6 +681,7 @@
+ 
+         case DEMUX_SET_SEEKPOINT:
+             i = va_arg( args, int );
++            LeaveStill( p_demux );
+             if( p_sys->cur_title == 0 )
+             {
+                 static const int argtab[] = {
+@@ -779,6 +783,7 @@
+ 
+         case DEMUX_NAV_MENU:
+         {
++            LeaveStill( p_demux );
+             if( dvdnav_menu_call( p_sys->dvdnav, DVD_MENU_Title )
+                 != DVDNAV_STATUS_OK )
+             {
+@@ -1111,6 +1116,7 @@
+ 
+     case DVDNAV_NAV_PACKET:
+     {
++        p_sys->b_waiting = false;
+         p_sys->i_vobu_index = 1;
+         p_sys->i_vobu_flush = 0;
+         p_sys->b_still = false;
+@@ -1190,6 +1196,7 @@
+ 
+     case DVDNAV_WAIT:
+         msg_Dbg( p_demux, "DVDNAV_WAIT" );
++        p_sys->b_waiting = true;
+ 
+         bool b_empty;
+         es_out_Control( p_demux->out, ES_OUT_GET_EMPTY, &b_empty );
+@@ -1689,6 +1696,23 @@
+ }
+ 
+ /*****************************************************************************
++ * LeaveStill: before a jump. dvdnav's jumps to a title, a chapter or a menu leave the still picture on: it would go
++ * on telling of it, and the disc would stay there. A search leaves it (dvdnav_still_skip() too, but also the next
++ * one). Only from a still: elsewhere it would move the place the disc comes back to from its menu.
++ *****************************************************************************/
++static void LeaveStill( demux_t *p_demux )
++{
++    demux_sys_t *p_sys = p_demux->p_sys;
++
++    vlc_mutex_lock( &p_sys->still.lock );
++    bool b_still = p_sys->still.b_enabled;
++    vlc_mutex_unlock( &p_sys->still.lock );
++
++    if( b_still || ( p_sys->b_waiting && dvdnav_get_next_still_flag( p_sys->dvdnav ) ) )
++        dvdnav_top_pg_search( p_sys->dvdnav );
++}
++
++/*****************************************************************************
+  * StillRepeat: sends a still picture (a VOBU with a single one, then only sound) twice more.
+  * After moving pictures and with no jump between, the decoder hands over the picture it held and forgets that the
+  * sequence ended: the still would stay in it until the next picture, often when its sound is over. The
