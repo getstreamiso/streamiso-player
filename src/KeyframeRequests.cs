@@ -26,6 +26,13 @@ sealed class KeyframeRequests
         }
     }
 
+    /// <summary>
+    /// Whether whoever wants a keyframe can wait for the encoder's own next one, at most a second away: a new encoder
+    /// gives one at once, but everyone else watching loses pictures while it starts. keyInterval: the settings' frames
+    /// between two (0: one a second); rate: the pictures a second.
+    /// </summary>
+    public static bool CanWait(int connected, int keyInterval, int rate) => connected > 1 && keyInterval <= rate;
+
     /// <summary>A request arrived now: whether to answer it.</summary>
     public bool Take(TimeSpan now)
     {

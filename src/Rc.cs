@@ -51,6 +51,12 @@ sealed class Rc
                 {
                     return;
                 }
+                catch (Exception e)
+                {
+                    Log.Write("rc: " + e.Message);
+                    await Task.Delay(200);
+                    continue;
+                }
 
                 _ = Task.Run(() => Serve(client));
             }
@@ -73,9 +79,15 @@ sealed class Rc
                 await using var writer = new StreamWriter(stream, new UTF8Encoding(false)) { NewLine = "\r\n", AutoFlush = false };
                 await writer.WriteAsync("VLC media player 3.0 (StreamISO libVLC)\r\nCommand Line Interface initialized. Type `help' for help.\r\n> ");
                 await writer.FlushAsync();
-                client.ReceiveTimeout = 30000;
-                while (await reader.ReadLineAsync() is { } line)
+                using var idle = new CancellationTokenSource();
+                while (true)
                 {
+                    idle.CancelAfter(Idle);
+                    if (await reader.ReadLineAsync(idle.Token) is not { } line)
+                    {
+                        return;
+                    }
+
                     var reply = Run(line.Trim());
                     if (reply is null)
                     {
@@ -86,11 +98,14 @@ sealed class Rc
                     await writer.FlushAsync();
                 }
             }
-            catch (IOException)
+            catch (Exception e) when (e is IOException or OperationCanceledException)
             {
             }
         }
     }
+
+    // A connection that says nothing for this long is closed: the catalog's last a moment each.
+    static readonly TimeSpan Idle = TimeSpan.FromSeconds(30);
 
     /// <summary>The reply to one command (each line ending in CRLF), or null to close the connection.</summary>
     string? Run(string line)

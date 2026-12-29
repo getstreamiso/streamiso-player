@@ -28,6 +28,12 @@ sealed record Tuning
     public string SubtitleLanguage { get; init; } = "";
     public int Sessions { get; init; } = 2;          // discs at once (see Program.cs), at most MaxSessions
 
+    /// <summary>
+    /// The catalog gives each viewer a token (see <see cref="ViewerTokens"/>): the viewer password opens nothing then.
+    /// An older catalog does not say so, and still sends the password.
+    /// </summary>
+    public bool ViewerTokens { get; init; }
+
     public const int MaxSessions = 8;
 
     /// <summary>The most pictures a second sent: no disc has more than 60.</summary>
@@ -97,7 +103,10 @@ sealed record Tuning
                 JsonValueKind.Number => v.GetRawText(),
                 _ => fallbackText,
             }
-            : fallbackText);
+            : fallbackText) with
+        {
+            ViewerTokens = values.TryGetValue("viewer_tokens", out var tokens) && tokens.ValueKind == JsonValueKind.True,
+        };
     }
 
     // Builds the settings from text values (get: name and the current value as text), keeping the current value

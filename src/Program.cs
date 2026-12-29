@@ -15,7 +15,9 @@ LogBook.Install(); // the last lines, for the catalog's Logs screen (GET /api/lo
 var settings = Settings.FromEnvironment();
 var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
-AppDomain.CurrentDomain.ProcessExit += (_, _) => stop.Cancel();
+// docker stop: the discs and the encoders close, instead of being cut
+using var terminated = System.Runtime.InteropServices.PosixSignalRegistration.Create(
+    System.Runtime.InteropServices.PosixSignal.SIGTERM, signal => { signal.Cancel = true; stop.Cancel(); });
 
 Gpu.Start(settings);
 
@@ -55,7 +57,7 @@ void AddSession()
     var launcher = new Launcher(own, vlc, audio);
     var rc = new Rc(own, vlc, audio, () => launcher.IsOpen, () => launcher.NoMenus);
 
-    // The remote's keys from the stream page's data channel. Arrows and OK move in the disc's menus.
+    // The remote's keys from the stream page's data channel (only with an older catalog: see ViewerTokens). Arrows and OK move in the disc's menus.
     stream.Key += key =>
     {
         if (!launcher.IsOpen)

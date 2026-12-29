@@ -305,8 +305,16 @@ sealed class Launcher
             start.ArgumentList.Add("-l");
             start.ArgumentList.Add(link);
             using var process = Process.Start(start)!;
-            var output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit(30000);
+            process.ErrorDataReceived += (_, _) => { }; // read, or the program stops once the pipe is full
+            process.BeginErrorReadLine();
+            var reading = process.StandardOutput.ReadToEndAsync();
+            if (!process.WaitForExit(30000))
+            {
+                process.Kill(true); // a disc that cannot be read
+                throw new TimeoutException("bd_list_titles took too long");
+            }
+
+            var output = reading.GetAwaiter().GetResult();
 
             string? main = null, index = null, aud = "", pg = "";
             foreach (var raw in output.Split('\n'))

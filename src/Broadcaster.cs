@@ -25,6 +25,7 @@ sealed class Broadcaster
     readonly ConcurrentDictionary<RTCPeerConnection, int> viewers = new();
     readonly ConcurrentDictionary<RTCPeerConnection, double> losses = new(); // each viewer's last share lost
     readonly Adapt adapt = new();
+    int sendingFps; // the pictures a second the encoder was started for
     int sendingRate, fullRate; // kbit/s: what the encoder sends now, and what it would with no network limit
     readonly RtcPorts ports;
     readonly Func<int> playing;
@@ -66,11 +67,21 @@ sealed class Broadcaster
             {
                 if (pc.connectionState == RTCPeerConnectionState.connected)
                 {
-                    pc.SendAudio(duration, packet);
+                    try
+                    {
+                        pc.SendAudio(duration, packet);
+                    }
+                    catch (Exception e)
+                    {
+                        NotSent("sound", e); // one leaving now; the others go on
+                    }
                 }
             }
         };
     }
+
+    /// <summary>The session it streams ("1", "2"...).</summary>
+    public string Session => settings.Session;
 
     public int ViewerCount => viewers.Count;
 
@@ -79,7 +90,34 @@ sealed class Broadcaster
 
     public void Start(CancellationToken stop)
     {
-        new Thread(() => Pump(stop)) { IsBackground = true, Name = "frame-pump" }.Start();
+        new Thread(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    Pump(stop);
+                }
+                catch (Exception e)
+                {
+                    // an error here would end the player, with every session: this one starts over
+                    Log.Write("video: " + e);
+                    video?.Dispose();
+                    video = null;
+                    Thread.Sleep(1000);
+                }
+            }
+        }) { IsBackground = true, Name = "frame-pump" }.Start();
+    }
+
+    // Someone needs a keyframe: from a new encoder, or, with others watching, the next one of this encoder.
+    void WantKeyframe()
+    {
+        var connected = viewers.Keys.Count(v => v.connectionState == RTCPeerConnectionState.connected);
+        if (!KeyframeRequests.CanWait(connected, settings.Tuning.KeyInterval, Volatile.Read(ref sendingFps)))
+        {
+            keyframeWanted = true;
+        }
     }
 
     // Without a new picture for this long, the last one is repeated: a still menu, a pause.
@@ -177,6 +215,7 @@ sealed class Broadcaster
                     video = new VideoEncoder(tuning, width, height, outWidth, outHeight, rate, gpu);
                     Volatile.Write(ref sendingRate, outHeight > 720 ? tuning.BlurayBitrate : tuning.Bitrate);
                     Volatile.Write(ref fullRate, outHeight > 720 ? full.BlurayBitrate : full.Bitrate);
+                    Volatile.Write(ref sendingFps, rate);
                     video.AccessUnit += Send;
                 }
             }
@@ -185,6 +224,21 @@ sealed class Broadcaster
             {
                 Gpu.Failed(); // the next picture starts an encoder on the CPU
             }
+        }
+    }
+
+    long told = -NotSentEvery; // when NotSent last wrote
+    const long NotSentEvery = 10_000;
+
+    // A viewer that cannot take the stream at all (a browser without H.264) fails on every picture: one line says it,
+    // not twenty-five a second.
+    void NotSent(string what, Exception e)
+    {
+        var now = Environment.TickCount64;
+        var last = Interlocked.Read(ref told);
+        if (now - last >= NotSentEvery && Interlocked.CompareExchange(ref told, now, last) == last)
+        {
+            Log.Write($"viewer: the {what} was not sent: {e.Message}");
         }
     }
 
@@ -208,7 +262,14 @@ sealed class Broadcaster
         {
             if (pc.connectionState == RTCPeerConnectionState.connected)
             {
-                pc.SendVideo(duration, unit);
+                try
+                {
+                    pc.SendVideo(duration, unit);
+                }
+                catch (Exception e)
+                {
+                    NotSent("picture", e); // one leaving now; the others go on
+                }
             }
         }
 
@@ -275,11 +336,29 @@ sealed class Broadcaster
     /// <summary>
     /// Answers a browser's offer. hosts are the addresses the browser may reach this server at: each becomes a
     /// host candidate on the viewer's UDP port (the container's own addresses mean nothing to the browser).
+    /// keys: whether the viewer's data channel may send the remote's keys (see <see cref="ViewerTokens"/>).
     /// </summary>
-    public async Task<string> Answer(string offerSdp, IEnumerable<string> hosts)
+    public async Task<string> Answer(string offerSdp, IEnumerable<string> hosts, bool keys)
     {
         var port = ports.Take();
-        var pc = new RTCPeerConnection(new RTCConfiguration(), bindPort: port);
+        RTCPeerConnection? pc = null;
+        try
+        {
+            pc = new RTCPeerConnection(new RTCConfiguration(), bindPort: port);
+            return await Answer(pc, port, offerSdp, hosts, keys);
+        }
+        catch
+        {
+            // An offer it cannot answer: neither the connection nor its port stay taken. (It is not among the viewers
+            // yet, whose port goes back when they leave.)
+            pc?.close();
+            ports.Release(port);
+            throw;
+        }
+    }
+
+    async Task<string> Answer(RTCPeerConnection pc, int port, string offerSdp, IEnumerable<string> hosts, bool keys)
+    {
         pc.addTrack(new MediaStreamTrack(new VideoFormat(VideoCodecsEnum.H264, 96, 90000, "packetization-mode=1;profile-level-id=42e01f;level-asymmetry-allowed=1"), MediaStreamStatusEnum.SendOnly));
         pc.addTrack(new MediaStreamTrack(new AudioFormat(AudioCodecsEnum.OPUS, 111, 48000, 2, "minptime=10;useinbandfec=1"), MediaStreamStatusEnum.SendOnly));
         pc.onconnectionstatechange += state =>
@@ -287,7 +366,7 @@ sealed class Broadcaster
             Log.Write($"viewer on port {port}: {state} ({viewers.Count} watching)");
             if (state == RTCPeerConnectionState.connected)
             {
-                keyframeWanted = true; // a new encoder starts with a keyframe: the picture shows at once
+                WantKeyframe(); // a new encoder starts with a keyframe: the picture shows at once
             }
             else if (state is RTCPeerConnectionState.failed or RTCPeerConnectionState.closed or RTCPeerConnectionState.disconnected)
             {
@@ -312,7 +391,7 @@ sealed class Broadcaster
                     && f.Header.PayloadFeedbackMessageType is PSFBFeedbackTypesEnum.PLI or PSFBFeedbackTypesEnum.FIR)
                 && requests.Take(Vlc.Now))
             {
-                keyframeWanted = true;
+                WantKeyframe();
             }
 
             // the browser's receiver report: the share of the video's packets lost since its last one (only the
@@ -321,6 +400,11 @@ sealed class Broadcaster
             if (samples is not { Count: > 0 })
             {
                 return;
+            }
+
+            if (!viewers.ContainsKey(pc))
+            {
+                return; // one that left: its last loss would hold the bit rate down for the others
             }
 
             losses[pc] = samples.Max(s => s.FractionLost) / 256.0;
@@ -333,16 +417,17 @@ sealed class Broadcaster
                     : "network: clean again, bit rate back to the settings'");
             }
         };
-        pc.ondatachannel += channel =>
+        if (keys)
         {
-            channel.onmessage += (_, _, data) => Key?.Invoke(Encoding.UTF8.GetString(data));
-        };
+            pc.ondatachannel += channel =>
+            {
+                channel.onmessage += (_, _, data) => Key?.Invoke(Encoding.UTF8.GetString(data));
+            };
+        }
 
         var result = pc.setRemoteDescription(new RTCSessionDescriptionInit { type = RTCSdpType.offer, sdp = offerSdp });
         if (result != SetDescriptionResultEnum.OK)
         {
-            pc.close();
-            ports.Release(port);
             throw new InvalidOperationException("offer refused: " + result);
         }
 
