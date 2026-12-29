@@ -15,7 +15,7 @@ sealed record Tuning
     static readonly string[] DeinterlaceModes =
         ["discard", "blend", "mean", "bob", "linear", "x", "yadif", "yadif2x", "phosphor", "ivtc", "off"];
 
-    public int Fps { get; init; } = 30;
+    public int Fps { get; init; }                    // the most pictures a second; 0: as many as the disc has
     public int Bitrate { get; init; } = 4000;        // kbit/s, pictures up to 720 lines
     public int BlurayBitrate { get; init; } = 8000;  // kbit/s, taller pictures
     public string Encoder { get; init; } = "auto";   // auto and gpu: the graphics chip when it works (see Gpu.cs)
@@ -29,6 +29,9 @@ sealed record Tuning
     public int Sessions { get; init; } = 2;          // discs at once (see Program.cs), at most MaxSessions
 
     public const int MaxSessions = 8;
+
+    /// <summary>The most pictures a second sent: no disc has more than 60.</summary>
+    public int MostFps => Fps > 0 ? Fps : 60;
 
     /// <summary>libVLC's options for these settings; libVLC takes them when it starts (see Vlc.Rebuild).</summary>
     public string[] VlcOptions()
@@ -150,7 +153,7 @@ sealed record Tuning
 
         return new Tuning
         {
-            Fps = Int("fps", t.Fps, 1),
+            Fps = Int("fps", t.Fps, 0),
             Bitrate = Int("bitrate", t.Bitrate, 1),
             BlurayBitrate = Int("bluray_bitrate", t.BlurayBitrate, 1),
             Encoder = Choice("encoder", t.Encoder, Encoders),
