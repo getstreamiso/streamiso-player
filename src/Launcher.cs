@@ -171,12 +171,14 @@ sealed class Launcher
 
         var options = new List<string>();
         string mrl;
+        var firstTitle = false;
         switch (mode)
         {
             case "bluray":
                 BlurayTracks(target, link);
                 mrl = "bluray://" + link;
                 options.Add(":start-paused");
+                options.AddRange(lines.Skip(1).Where(l => MediaOption.IsMatch(l)).Select(l => ":" + l));
                 if (lines.Skip(1).Contains("menus=off"))
                 {
                     options.Add(":no-bluray-menu");
@@ -186,6 +188,7 @@ sealed class Launcher
                     if (Number(lines, "title") is > 0 and var title)
                     {
                         mrl += $"#{title - 1}"; // libVLC counts them from 0 here
+                        firstTitle = title == 1;
                         if (Number(lines, "chapter") is > 1 and var chapter)
                         {
                             mrl += $":{chapter - 1}";
@@ -226,7 +229,7 @@ sealed class Launcher
 
         audio.Flush();
         Log.Write("options: " + string.Join(" ", options));
-        vlc.Open(mrl, options);
+        vlc.Open(mrl, options, firstTitle);
         IsOpen = true;
         opened = DateTime.UtcNow;
     }

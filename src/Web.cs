@@ -81,7 +81,7 @@ sealed class Web
         try
         {
             var (stream, path) = Route(req.Url!.AbsolutePath);
-            if (stream is null && path is not ("/api/login" or "/api/log" or "/api/bluray" or "/api/bluray/still"))
+            if (stream is null && path is not ("/api/login" or "/api/log" or "/api/bluray" or "/api/bluray/still" or "/api/bluray/sound"))
             {
                 await Reply(ctx, 404, new { message = "not found" });
                 return;
@@ -129,7 +129,7 @@ sealed class Web
                     }
 
                     break;
-                case ("GET", "/api/bluray") or ("GET", "/api/bluray/still"):
+                case ("GET", "/api/bluray") or ("GET", "/api/bluray/still") or ("GET", "/api/bluray/sound"):
                     if (req.Headers["Authorization"] is not { } bdAuth || !bdAuth.StartsWith("Bearer ") || !tokens.ContainsKey(bdAuth[7..]))
                     {
                         await Reply(ctx, 401, new { message = "no session" });
@@ -295,7 +295,7 @@ sealed class Web
         }
     }
 
-    // The titles of a Blu-ray image, or a still of one. Only of the media's folder, as the discs opened.
+    // The titles of a Blu-ray image, or a still or the sound of one. Only of the media's folder, as the discs opened.
     async Task BlurayCall(HttpListenerContext ctx, string path)
     {
         var query = System.Web.HttpUtility.ParseQueryString(ctx.Request.Url!.Query);
@@ -315,16 +315,27 @@ sealed class Web
 
         _ = uint.TryParse(query["playlist"], out var playlist);
         _ = double.TryParse(query["at"], System.Globalization.CultureInfo.InvariantCulture, out var at);
-        var still = Bluray.Still(image, playlist, Math.Max(0, at));
-        if (still is null)
+        byte[]? made;
+        if (path == "/api/bluray/sound")
         {
-            await Reply(ctx, 404, new { message = "no picture there" });
+            _ = double.TryParse(query["seconds"], System.Globalization.CultureInfo.InvariantCulture, out var seconds);
+            _ = int.TryParse(query["rate"], out var rate);
+            made = Bluray.Sound(image, playlist, Math.Max(0, at), Math.Clamp(seconds, 1, 1800), Math.Clamp(rate, 8000, 48000));
+        }
+        else
+        {
+            made = Bluray.Still(image, playlist, Math.Max(0, at));
+        }
+
+        if (made is null)
+        {
+            await Reply(ctx, 404, new { message = "nothing there" });
             return;
         }
 
-        ctx.Response.ContentType = "image/jpeg";
-        ctx.Response.ContentLength64 = still.Length;
-        await ctx.Response.OutputStream.WriteAsync(still);
+        ctx.Response.ContentType = path == "/api/bluray/sound" ? "application/octet-stream" : "image/jpeg";
+        ctx.Response.ContentLength64 = made.Length;
+        await ctx.Response.OutputStream.WriteAsync(made);
         ctx.Response.Close();
     }
 
