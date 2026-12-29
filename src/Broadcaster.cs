@@ -122,6 +122,7 @@ sealed class Broadcaster
                     video = null;
                 }
 
+                restamp = true;
                 continue;
             }
 
@@ -176,13 +177,16 @@ sealed class Broadcaster
     }
 
     TimeSpan stamped; // the time the next picture's RTP timestamp stands for
+    volatile bool restamp = true; // nobody was watching: the timestamps start over
 
     // Each picture's RTP timestamp follows the time it was shown, whatever the pace (and through a new encoder,
-    // which loses the last picture of the one before).
+    // which loses the last picture of the one before). A gap, however long, stays in them: the sound's go on
+    // meanwhile, and the browser would play the picture that much out of step with it.
     void Send(byte[] unit, TimeSpan at, TimeSpan next)
     {
-        if (stamped == default || at - stamped > TimeSpan.FromSeconds(1) || stamped > next)
+        if (restamp)
         {
+            restamp = false;
             stamped = at;
         }
 

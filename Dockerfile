@@ -17,13 +17,15 @@ FROM eclipse-temurin:11-jre AS java
 # some discs (Peter Pan's second one) keep their menus in a title, where no button showed as selected.
 # vlc/dvdnav-stills.patch mends two more things: a menu opened from a title chosen on the disc's page stopped the disc
 # (Music and Lyrics), and a still picture that follows moving ones showed only when its sound was over (the game of
-# Disney's Fables).
+# Disney's Fables). And its Blu-ray module (vlc/bluray-menu-layer.patch): a disc opened with its Java menus keeps their
+# layer over the film, as large as it and empty, and VLC blended all of it into each picture: too much for a small
+# server. Now only the part that shows is blended.
 FROM debian:trixie-slim AS blend
 COPY vlc/*.patch /
 RUN set -eux; \
     sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources; \
     apt-get update; \
-    apt-get install -y --no-install-recommends g++ dpkg-dev patch libvlccore-dev libdvdnav-dev libdvdread-dev; \
+    apt-get install -y --no-install-recommends g++ dpkg-dev patch libvlccore-dev libdvdnav-dev libdvdread-dev libbluray-dev; \
     cd /tmp; \
     apt-get source --download-only vlc; \
     tar -xf vlc_*.orig.tar.xz --wildcards --strip-components=3 '*/modules/video_filter/blend.cpp' '*/modules/video_filter/filter_picture.h'; \
@@ -34,10 +36,14 @@ RUN set -eux; \
     mkdir vlc; tar -xf vlc_*.orig.tar.xz -C vlc --strip-components=1; cd vlc; \
     patch -p1 < /dvdnav-title-menus.patch; \
     patch -p1 < /dvdnav-stills.patch; \
+    patch -p1 < /bluray-menu-layer.patch; \
     cd modules/access; \
     gcc -O2 -fPIC -shared -std=gnu11 -D__PLUGIN__ -DMODULE_STRING='"dvdnav"' -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE \
         '-DN_(x)=x' '-D_(x)=x' -I/usr/include/vlc/plugins -idirafter ../../include dvdnav.c -o /libdvdnav_plugin.so \
-        -ldvdnav -ldvdread -lvlccore
+        -ldvdnav -ldvdread -lvlccore; \
+    gcc -O2 -fPIC -shared -std=gnu11 -D__PLUGIN__ -DMODULE_STRING='"libbluray"' -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE \
+        -DHAVE_GETMNTENT_R '-DN_(x)=x' '-D_(x)=x' -I/usr/include/vlc/plugins -idirafter ../../include bluray.c \
+        -o /liblibbluray_plugin.so -lbluray -lvlccore
 
 # Debian 13: libVLC 3.0 with libdvdnav and libbluray, ffmpeg with x264, and Intel's VA-API driver, for encoding on
 # the graphics chip (src/Gpu.cs). The non-free build on purpose: the free one lacks the chip's scaling and bit rate
@@ -68,6 +74,7 @@ RUN /opt/java/bin/java -version; \
     ! ldd /opt/java/lib/libawt_xawt.so /opt/java/lib/libfontmanager.so | grep 'not found' | grep -v libjvm.so
 COPY --from=blend /libblend_plugin.so /usr/lib/x86_64-linux-gnu/vlc/plugins/video_filter/libblend_plugin.so
 COPY --from=blend /libdvdnav_plugin.so /usr/lib/x86_64-linux-gnu/vlc/plugins/access/libdvdnav_plugin.so
+COPY --from=blend /liblibbluray_plugin.so /usr/lib/x86_64-linux-gnu/vlc/plugins/access/liblibbluray_plugin.so
 
 COPY --from=build /out /app
 COPY www /app/www
