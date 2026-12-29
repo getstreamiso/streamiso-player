@@ -20,7 +20,7 @@ sealed class Vlc : IDisposable
     int width, height;
 
     // Three pictures in turn: libVLC writes one while the pump may still encode another.
-    readonly byte[]?[] pool = new byte[]?[3];
+    readonly (byte[]? Pixels, int Width, int Height)[] pool = new (byte[]?, int, int)[3];
     int latest = -1, inUse = -1;
     readonly AutoResetEvent shown = new(false);
     TimeSpan shownAt;
@@ -177,14 +177,15 @@ sealed class Vlc : IDisposable
 
     /// <summary>
     /// The latest picture and when libVLC showed it, or null before the first one (or with no video: audio CDs). It stays valid until
-    /// the next call: libVLC does not write into it meanwhile.
+    /// the next call: libVLC does not write into it meanwhile. When the disc goes from one video to another (its menu to
+    /// an episode), the last picture stays until the new video shows its first.
     /// </summary>
     public (byte[]? Pixels, int Width, int Height, TimeSpan At) Take()
     {
         lock (gate)
         {
             inUse = latest;
-            return latest < 0 ? (null, 0, 0, default) : (pool[latest], width, height, shownAt);
+            return latest < 0 ? (null, 0, 0, default) : (pool[latest].Pixels, pool[latest].Width, pool[latest].Height, shownAt);
         }
     }
 
@@ -252,11 +253,6 @@ sealed class Vlc : IDisposable
             }
 
             buffer = Marshal.AllocHGlobal(width * height * 4);
-            latest = -1;
-            for (var i = 0; i < pool.Length; i++)
-            {
-                pool[i] = null;
-            }
         }
 
         pitches = w * 4;
@@ -282,11 +278,8 @@ sealed class Vlc : IDisposable
             }
 
             var size = width * height * 4;
-            if (pool[slot] is not { } target || target.Length != size)
-            {
-                pool[slot] = target = new byte[size];
-            }
-
+            var target = pool[slot].Pixels is { } old && old.Length == size ? old : new byte[size];
+            pool[slot] = (target, width, height);
             Marshal.Copy(buffer, target, 0, size);
             latest = slot;
             shownAt = Now;

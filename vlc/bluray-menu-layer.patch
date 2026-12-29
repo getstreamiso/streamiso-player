@@ -1,0 +1,73 @@
+--- a/modules/access/bluray.c
++++ b/modules/access/bluray.c
+@@ -1505,6 +1505,56 @@
+     return res;
+ }
+ 
++/* The part of a BD-J menu's layer that shows. The layer is as large as the picture and stays over the film with
++ * nothing in it: blending all of it cost more than decoding the film. NULL when nothing shows. */
++static subpicture_region_t *VisibleRegionCopy(subpicture_region_t *p_src, bool *pb_empty)
++{
++    *pb_empty = false;
++    if (p_src->fmt.i_chroma != VLC_CODEC_BGRA || !p_src->p_picture)
++        return subpicture_region_Copy(p_src);
++
++    const plane_t *p = &p_src->p_picture->p[0];
++    const int i_width = p_src->fmt.i_visible_width, i_height = p_src->fmt.i_visible_height;
++    int x0 = i_width, x1 = -1, y0 = -1, y1 = -1;
++    for (int y = 0; y < i_height; y++) {
++        const uint8_t *row = p->p_pixels + (size_t)y * p->i_pitch; /* BGRA */
++        int l = 0, r = i_width - 1;
++        while (l < i_width && row[4 * l + 3] == 0)
++            l++;
++        if (l == i_width)
++            continue;
++        while (row[4 * r + 3] == 0)
++            r--;
++        if (y0 < 0)
++            y0 = y;
++        y1 = y;
++        if (l < x0)
++            x0 = l;
++        if (r > x1)
++            x1 = r;
++    }
++    if (y0 < 0) {
++        *pb_empty = true;
++        return NULL;
++    }
++
++    video_format_t fmt;
++    video_format_Init(&fmt, 0);
++    video_format_Setup(&fmt, p_src->fmt.i_chroma, x1 - x0 + 1, y1 - y0 + 1, x1 - x0 + 1, y1 - y0 + 1, 1, 1);
++    subpicture_region_t *p_dst = subpicture_region_New(&fmt);
++    if (!p_dst)
++        return NULL;
++    p_dst->i_x = p_src->i_x + x0;
++    p_dst->i_y = p_src->i_y + y0;
++    p_dst->i_align = p_src->i_align;
++    p_dst->i_alpha = p_src->i_alpha;
++    plane_t *d = &p_dst->p_picture->p[0];
++    for (int y = y0; y <= y1; y++)
++        memcpy(d->p_pixels + (size_t)(y - y0) * d->i_pitch,
++               p->p_pixels + (size_t)y * p->i_pitch + 4 * x0, 4 * (x1 - x0 + 1));
++    return p_dst;
++}
++
+ static void subpictureUpdaterUpdate(subpicture_t *p_subpic,
+                                     const video_format_t *p_fmt_src,
+                                     const video_format_t *p_fmt_dst,
+@@ -1532,7 +1582,12 @@
+ 
+     subpicture_region_t **p_dst = &p_subpic->p_region;
+     while (p_src != NULL) {
+-        *p_dst = subpicture_region_Copy(p_src);
++        bool b_empty;
++        *p_dst = VisibleRegionCopy(p_src, &b_empty);
++        if (b_empty) {
++            p_src = p_src->p_next;
++            continue;
++        }
+         if (*p_dst == NULL)
+             break;
+         p_dst = &(*p_dst)->p_next;
