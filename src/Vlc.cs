@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using LibVLCSharp.Shared;
@@ -21,6 +22,8 @@ sealed class Vlc : IDisposable
     // Three pictures in turn: libVLC writes one while the pump may still encode another.
     readonly byte[]?[] pool = new byte[]?[3];
     int latest = -1, inUse = -1;
+    readonly AutoResetEvent shown = new(false);
+    TimeSpan shownAt;
 
     // libVLC calls these from its own threads; the delegates must stay referenced while it plays.
     readonly MediaPlayer.LibVLCVideoFormatCb formatCb;
@@ -166,37 +169,44 @@ sealed class Vlc : IDisposable
         ShapeChanged?.Invoke();
     }
 
+    /// <summary>Waits until libVLC shows a picture, at most this long; false when it showed none.</summary>
+    public bool WaitPicture(TimeSpan most) => shown.WaitOne(most);
+
+    /// <summary>The clock of the pictures' times (see <see cref="Take"/>).</summary>
+    public static TimeSpan Now => Stopwatch.GetElapsedTime(0);
+
     /// <summary>
-    /// The latest picture, or null before the first one (or with no video: audio CDs). It stays valid until
+    /// The latest picture and when libVLC showed it, or null before the first one (or with no video: audio CDs). It stays valid until
     /// the next call: libVLC does not write into it meanwhile.
     /// </summary>
-    public (byte[]? Pixels, int Width, int Height) Take()
+    public (byte[]? Pixels, int Width, int Height, TimeSpan At) Take()
     {
         lock (gate)
         {
             inUse = latest;
-            return latest < 0 ? (null, 0, 0) : (pool[latest], width, height);
+            return latest < 0 ? (null, 0, 0, default) : (pool[latest], width, height, shownAt);
         }
     }
 
     /// <summary>
     /// Display aspect (width / height) of the current video stream, from its sample aspect ratio: a DVD stores
-    /// 720x480 or 720x576 with non-square pixels, flagged 4:3 or 16:9. 0 when libVLC does not know yet.
+    /// 720x480 or 720x576 with non-square pixels, flagged 4:3 or 16:9. And its pictures a second (23.976 for most
+    /// films on Blu-ray). 0 when libVLC does not know yet.
     /// </summary>
-    public double DisplayAspect()
+    public (double Aspect, double Fps) Shape()
     {
         lock (rebuildGate)
         {
-            return DisplayAspectOf(player);
+            return ShapeOf(player);
         }
     }
 
-    static double DisplayAspectOf(MediaPlayer player)
+    static (double Aspect, double Fps) ShapeOf(MediaPlayer player)
     {
         var media = player.Media;
         if (media is null)
         {
-            return 0;
+            return (0, 0);
         }
 
         var selected = player.VideoTrack;
@@ -222,11 +232,11 @@ sealed class Vlc : IDisposable
 
         if (best is not { } t)
         {
-            return 0;
+            return (0, 0);
         }
 
         var v = t.Data.Video;
-        return (double)v.Width * v.SarNum / (v.Height * v.SarDen);
+        return ((double)v.Width * v.SarNum / (v.Height * v.SarDen), v.FrameRateDen == 0 ? 0 : (double)v.FrameRateNum / v.FrameRateDen);
     }
 
     uint Format(ref IntPtr opaque, IntPtr chroma, ref uint w, ref uint h, ref uint pitches, ref uint lines)
@@ -279,7 +289,10 @@ sealed class Vlc : IDisposable
 
             Marshal.Copy(buffer, target, 0, size);
             latest = slot;
+            shownAt = Now;
         }
+
+        shown.Set();
     }
 
     void PlaySound(IntPtr data, IntPtr samples, uint count, long pts)

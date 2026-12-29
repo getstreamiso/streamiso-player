@@ -53,7 +53,7 @@ Each session `<n>` has its own:
 | `src/VideoEncoder.cs` | ffmpeg on the graphics chip (VA-API) or with x264, one encoded picture at a time |
 | `src/Gpu.cs` | Looks for the graphics chip and tests it, at the start and before a disc while it does not work; the CPU encodes when it fails. Writes `/info/encoder.json` for the catalog: `gpu` (`ok`, `failed`, `none`, `off`) and `in_use` (`gpu`, `cpu`) |
 | `src/AudioEncoder.cs` | Opus |
-| `src/Broadcaster.cs` | The frame pump and the WebRTC viewers, and the encoder threads' share |
+| `src/Broadcaster.cs` | The frame pump (each picture goes out as libVLC shows it, so a film keeps its 24 a second; the settings' rate is the most) and the WebRTC viewers, and the encoder threads' share |
 | `src/Adapt.cs` | Quality that follows the network: the viewers' RTCP receiver reports of lost packets (the worst viewer's) lower the session's bit rate to 70% (5% lost twice in a row, 4 s apart at least, never below 500 kbit/s); 20 s without losses bring it up 30% a step, back to the settings' (or the catalog's cap). Each change starts the encoder again, a hiccup under a second; `GET /<n>/api/room/quality` gives it as `network`. The plain video (HLS) has no reports and is left alone |
 | `src/RtcPorts.cs` | The UDP ports the sessions' viewers share |
 | `src/Hls.cs` | The plain video for TVs without working WebRTC |
