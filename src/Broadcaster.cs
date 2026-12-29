@@ -208,7 +208,14 @@ sealed class Broadcaster
         {
             if (pc.connectionState == RTCPeerConnectionState.connected)
             {
-                pc.SendVideo(duration, unit);
+                try
+                {
+                    pc.SendVideo(duration, unit);
+                }
+                catch (Exception e)
+                {
+                    Log.Write("viewer: the picture was not sent: " + e.Message); // one leaving now; the others go on
+                }
             }
         }
 
@@ -321,6 +328,11 @@ sealed class Broadcaster
             if (samples is not { Count: > 0 })
             {
                 return;
+            }
+
+            if (!viewers.ContainsKey(pc))
+            {
+                return; // one that left: its last loss would hold the bit rate down for the others
             }
 
             losses[pc] = samples.Max(s => s.FractionLost) / 256.0;
