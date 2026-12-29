@@ -73,7 +73,7 @@ sealed class Broadcaster
                     }
                     catch (Exception e)
                     {
-                        Log.Write("viewer: the sound was not sent: " + e.Message); // one leaving now; the others go on
+                        NotSent("sound", e); // one leaving now; the others go on
                     }
                 }
             }
@@ -227,6 +227,21 @@ sealed class Broadcaster
         }
     }
 
+    long told = -NotSentEvery; // when NotSent last wrote
+    const long NotSentEvery = 10_000;
+
+    // A viewer that cannot take the stream at all (a browser without H.264) fails on every picture: one line says it,
+    // not twenty-five a second.
+    void NotSent(string what, Exception e)
+    {
+        var now = Environment.TickCount64;
+        var last = Interlocked.Read(ref told);
+        if (now - last >= NotSentEvery && Interlocked.CompareExchange(ref told, now, last) == last)
+        {
+            Log.Write($"viewer: the {what} was not sent: {e.Message}");
+        }
+    }
+
     TimeSpan stamped; // the time the next picture's RTP timestamp stands for
     volatile bool restamp = true; // nobody was watching: the timestamps start over
 
@@ -253,7 +268,7 @@ sealed class Broadcaster
                 }
                 catch (Exception e)
                 {
-                    Log.Write("viewer: the picture was not sent: " + e.Message); // one leaving now; the others go on
+                    NotSent("picture", e); // one leaving now; the others go on
                 }
             }
         }
