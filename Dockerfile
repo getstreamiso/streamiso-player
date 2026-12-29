@@ -15,8 +15,11 @@ FROM eclipse-temurin:11-jre AS java
 # OpenGL output; here the pictures go to memory, and the menu was dropped ("no matching alpha blending routine").
 # And its DVD module, patched (vlc/dvdnav-title-menus.patch): VLC marks a menu's button only in the disc's menus, and
 # some discs (Peter Pan's second one) keep their menus in a title, where no button showed as selected.
+# vlc/dvdnav-stills.patch mends two more things: a menu opened from a title chosen on the disc's page stopped the disc
+# (Music and Lyrics), and a still picture that follows moving ones showed only when its sound was over (the game of
+# Disney's Fables).
 FROM debian:trixie-slim AS blend
-COPY vlc/dvdnav-title-menus.patch /
+COPY vlc/*.patch /
 RUN set -eux; \
     sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources; \
     apt-get update; \
@@ -30,6 +33,7 @@ RUN set -eux; \
         -I/usr/include/vlc/plugins blend.cpp -o /libblend_plugin.so -lvlccore; \
     mkdir vlc; tar -xf vlc_*.orig.tar.xz -C vlc --strip-components=1; cd vlc; \
     patch -p1 < /dvdnav-title-menus.patch; \
+    patch -p1 < /dvdnav-stills.patch; \
     cd modules/access; \
     gcc -O2 -fPIC -shared -std=gnu11 -D__PLUGIN__ -DMODULE_STRING='"dvdnav"' -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE \
         '-DN_(x)=x' '-D_(x)=x' -I/usr/include/vlc/plugins -idirafter ../../include dvdnav.c -o /libdvdnav_plugin.so \
