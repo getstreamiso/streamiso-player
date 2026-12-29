@@ -5,7 +5,7 @@ namespace StreamIso.Player;
 
 /// <summary>
 /// What a Blu-ray holds, read with libbluray for the catalog: its titles with their chapters, sound and subtitles
-/// (GET /api/bluray), and a still of a title (GET /api/bluray/still). The titles are the list libVLC's bluray module
+/// (GET /api/bluray), a still of a title (GET /api/bluray/still) and the sound of a piece of one (GET /api/bluray/sound). The titles are the list libVLC's bluray module
 /// makes without the disc's menus (the same call and shortest length), so a title's place in it is the number to
 /// play it by (see Rc.cs).
 /// </summary>
@@ -141,8 +141,9 @@ static class Bluray
                 },
                 channels = a.Format switch { 1 => 1, 3 => 2, 6 or 12 => 6, _ => 0 },
                 lang = a.Lang,
+                pid = a.Pid, // the number VLC gives the track
             }).ToArray(),
-            subtitles = List<Stream>(clip.SubtitleList, clip.Subtitles).Select(s => new { lang = s.Lang }).ToArray(),
+            subtitles = List<Stream>(clip.SubtitleList, clip.Subtitles).Select(s => new { lang = s.Lang, pid = s.Pid }).ToArray(),
         };
     }
 
@@ -152,21 +153,38 @@ static class Bluray
     /// <summary>A small JPEG of a playlist at a time in seconds, null when there is no picture there.</summary>
     public static byte[]? Still(string path, uint playlist, double at)
     {
+        return Ffmpeg(path, playlist, at, 25,
+            "-an", "-sn", "-vf", "yadif=deint=interlaced,thumbnail=24,scale=320:-2,setsar=1", "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "5",
+            "-f", "image2pipe");
+    }
+
+    /// <summary>
+    /// The sound of a playlist from a time on, for some seconds: 16-bit mono samples, rate of them a second; null when
+    /// there is none. It reads that piece of the disc whole, so it may take minutes.
+    /// </summary>
+    public static byte[]? Sound(string path, uint playlist, double at, double seconds, int rate) =>
+        Ffmpeg(path, playlist, at, 900,
+            "-map", "0:a:0", "-vn", "-sn", "-t", Text(seconds), "-ac", "1", "-ar", rate.ToString(), "-c:a", "pcm_s16le", "-f", "s16le");
+
+    static string Text(double seconds) => seconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
+    // What ffmpeg makes of a playlist from a time on, null for nothing; stopped after limit seconds.
+    static byte[]? Ffmpeg(string path, uint playlist, double at, int limit, params string[] output)
+    {
         // nice: a disc playing goes first
         var start = new ProcessStartInfo("nice") { RedirectStandardOutput = true, UseShellExecute = false };
-        foreach (var arg in new[] { "-n", "15", "ffmpeg", "-nostdin", "-loglevel", "quiet", "-threads", "2", "-playlist", playlist.ToString(),
-            "-ss", at.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), "-i", "bluray:" + path,
-            "-an", "-sn", "-vf", "yadif=deint=interlaced,thumbnail=24,scale=320:-2,setsar=1", "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "5",
-            "-f", "image2pipe", "pipe:1" })
+        string[] input = ["-n", "15", "ffmpeg", "-nostdin", "-loglevel", "quiet", "-threads", "2", "-playlist", playlist.ToString(),
+            "-ss", Text(at), "-i", "bluray:" + path];
+        foreach (var arg in (string[])[.. input, .. output, "pipe:1"])
         {
             start.ArgumentList.Add(arg);
         }
 
         using var ffmpeg = Process.Start(start)!;
-        using var stuck = new Timer(_ => { try { ffmpeg.Kill(true); } catch (InvalidOperationException) { } }, null, 25000, Timeout.Infinite);
-        using var picture = new MemoryStream();
-        ffmpeg.StandardOutput.BaseStream.CopyTo(picture);
+        using var stuck = new Timer(_ => { try { ffmpeg.Kill(true); } catch (InvalidOperationException) { } }, null, limit * 1000, Timeout.Infinite);
+        using var made = new MemoryStream();
+        ffmpeg.StandardOutput.BaseStream.CopyTo(made);
         ffmpeg.WaitForExit();
-        return picture.Length > 0 ? picture.ToArray() : null;
+        return made.Length > 0 ? made.ToArray() : null;
     }
 }

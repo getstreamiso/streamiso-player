@@ -129,7 +129,12 @@ sealed class Vlc : IDisposable
 
     public LibVLC LibVlc => libVlc;
 
-    public void Open(string mrl, IEnumerable<string> options)
+    /// <summary>
+    /// Opens a disc. firstTitle: at its title 0, which libVLC does not take from the MRL (its "#0" counts as none,
+    /// and a Blu-ray then opens at its longest title). Asked for before libVLC has read the disc, it waits in line
+    /// ahead of the chapter or the time to start at, as another title of the MRL would.
+    /// </summary>
+    public void Open(string mrl, IEnumerable<string> options, bool firstTitle = false)
     {
         Clear();
         using var media = new Media(libVlc, mrl, FromType.FromLocation);
@@ -139,6 +144,10 @@ sealed class Vlc : IDisposable
         }
 
         player.Play(media);
+        if (firstTitle)
+        {
+            player.Title = 0;
+        }
     }
 
     public void Close()
