@@ -25,6 +25,7 @@ sealed class Broadcaster
     readonly ConcurrentDictionary<RTCPeerConnection, int> viewers = new();
     readonly ConcurrentDictionary<RTCPeerConnection, double> losses = new(); // each viewer's last share lost
     readonly Adapt adapt = new();
+    int sendingFps; // the pictures a second the encoder was started for
     int sendingRate, fullRate; // kbit/s: what the encoder sends now, and what it would with no network limit
     readonly RtcPorts ports;
     readonly Func<int> playing;
@@ -66,11 +67,21 @@ sealed class Broadcaster
             {
                 if (pc.connectionState == RTCPeerConnectionState.connected)
                 {
-                    pc.SendAudio(duration, packet);
+                    try
+                    {
+                        pc.SendAudio(duration, packet);
+                    }
+                    catch (Exception e)
+                    {
+                        Log.Write("viewer: the sound was not sent: " + e.Message); // one leaving now; the others go on
+                    }
                 }
             }
         };
     }
+
+    /// <summary>The session it streams ("1", "2"...).</summary>
+    public string Session => settings.Session;
 
     public int ViewerCount => viewers.Count;
 
@@ -79,7 +90,34 @@ sealed class Broadcaster
 
     public void Start(CancellationToken stop)
     {
-        new Thread(() => Pump(stop)) { IsBackground = true, Name = "frame-pump" }.Start();
+        new Thread(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    Pump(stop);
+                }
+                catch (Exception e)
+                {
+                    // an error here would end the player, with every session: this one starts over
+                    Log.Write("video: " + e);
+                    video?.Dispose();
+                    video = null;
+                    Thread.Sleep(1000);
+                }
+            }
+        }) { IsBackground = true, Name = "frame-pump" }.Start();
+    }
+
+    // Someone needs a keyframe: from a new encoder, or, with others watching, the next one of this encoder.
+    void WantKeyframe()
+    {
+        var connected = viewers.Keys.Count(v => v.connectionState == RTCPeerConnectionState.connected);
+        if (!KeyframeRequests.CanWait(connected, settings.Tuning.KeyInterval, Volatile.Read(ref sendingFps)))
+        {
+            keyframeWanted = true;
+        }
     }
 
     // Without a new picture for this long, the last one is repeated: a still menu, a pause.
@@ -177,6 +215,7 @@ sealed class Broadcaster
                     video = new VideoEncoder(tuning, width, height, outWidth, outHeight, rate, gpu);
                     Volatile.Write(ref sendingRate, outHeight > 720 ? tuning.BlurayBitrate : tuning.Bitrate);
                     Volatile.Write(ref fullRate, outHeight > 720 ? full.BlurayBitrate : full.Bitrate);
+                    Volatile.Write(ref sendingFps, rate);
                     video.AccessUnit += Send;
                 }
             }
@@ -294,7 +333,7 @@ sealed class Broadcaster
             Log.Write($"viewer on port {port}: {state} ({viewers.Count} watching)");
             if (state == RTCPeerConnectionState.connected)
             {
-                keyframeWanted = true; // a new encoder starts with a keyframe: the picture shows at once
+                WantKeyframe(); // a new encoder starts with a keyframe: the picture shows at once
             }
             else if (state is RTCPeerConnectionState.failed or RTCPeerConnectionState.closed or RTCPeerConnectionState.disconnected)
             {
@@ -319,7 +358,7 @@ sealed class Broadcaster
                     && f.Header.PayloadFeedbackMessageType is PSFBFeedbackTypesEnum.PLI or PSFBFeedbackTypesEnum.FIR)
                 && requests.Take(Vlc.Now))
             {
-                keyframeWanted = true;
+                WantKeyframe();
             }
 
             // the browser's receiver report: the share of the video's packets lost since its last one (only the
