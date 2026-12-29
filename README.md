@@ -75,7 +75,7 @@ Each session `<n>` has its own:
 ## Graphics chip
 
 The image has Intel's VA-API driver. The container needs the chip's device: mount `/dev/dri` and allow it with
-`device_cgroup_rules: ["c 226:* rmw"]` (or `--device /dev/dri`, with which the container does not start on a server that
+`device_cgroup_rules: ["c 226:* rw"]` (or `--device /dev/dri`, with which the container does not start on a server that
 has none). StreamISO's README has [the whole guide](https://github.com/getstreamiso/streamiso#graphics-chip).
 
 ## Debugging
