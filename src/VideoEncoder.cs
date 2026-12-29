@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 
 namespace StreamIso.Player;
@@ -12,20 +13,24 @@ sealed class VideoEncoder : IDisposable
     readonly Process ffmpeg;
     readonly Thread reader;
 
-    /// <summary>Called with each encoded picture.</summary>
-    public event Action<byte[]>? AccessUnit;
+    // When each picture written was shown: the encoder gives one out for each one in, in order.
+    readonly ConcurrentQueue<TimeSpan> times = new();
 
-    public VideoEncoder(Tuning tuning, int width, int height, int outWidth, int outHeight, bool gpu)
+    /// <summary>Called with each encoded picture, when it was shown and when the next one was.</summary>
+    public event Action<byte[], TimeSpan, TimeSpan>? AccessUnit;
+
+    public VideoEncoder(Tuning tuning, int width, int height, int outWidth, int outHeight, int rate, bool gpu)
     {
         Width = width;
         Height = height;
         OutWidth = outWidth;
         OutHeight = outHeight;
         Tuning = tuning;
+        Rate = rate;
         Gpu = gpu;
-        var fps = tuning.Fps.ToString();
+        var fps = rate.ToString();
         var bitrate = (outHeight > 720 ? tuning.BlurayBitrate : tuning.Bitrate) + "k";
-        var keyint = (tuning.KeyInterval > 0 ? tuning.KeyInterval : tuning.Fps).ToString();
+        var keyint = (tuning.KeyInterval > 0 ? tuning.KeyInterval : rate).ToString();
 
         var start = new ProcessStartInfo("ffmpeg")
         {
@@ -87,19 +92,24 @@ sealed class VideoEncoder : IDisposable
     /// <summary>The settings it encodes with: another disc may bring other ones.</summary>
     public Tuning Tuning { get; }
 
+    /// <summary>The pictures a second it shares the bit rate among; they may come at any pace.</summary>
+    public int Rate { get; }
+
     /// <summary>Whether the graphics chip encodes, not the CPU.</summary>
     public bool Gpu { get; }
 
     /// <summary>ffmpeg stopped by itself: nothing more comes from this encoder.</summary>
     public bool Stopped => ffmpeg.HasExited;
 
-    public bool Write(byte[] bgra)
+    /// <summary>at: when the picture was shown.</summary>
+    public bool Write(byte[] bgra, TimeSpan at)
     {
         if (bgra.Length != Width * Height * 4 || ffmpeg.HasExited)
         {
             return false;
         }
 
+        times.Enqueue(at); // before the picture: the reader looks for it as soon as ffmpeg answers
         try
         {
             ffmpeg.StandardInput.BaseStream.Write(bgra);
@@ -138,7 +148,9 @@ sealed class VideoEncoder : IDisposable
                     var codeStart = i > 0 && data[i - 1] == 0 ? i - 1 : i; // 4-byte start code
                     if (unitStart >= 0)
                     {
-                        AccessUnit?.Invoke(SkipDelimiter(data[unitStart..codeStart].ToArray()));
+                        times.TryDequeue(out var at);
+                        var next = times.TryPeek(out var after) ? after : at;
+                        AccessUnit?.Invoke(SkipDelimiter(data[unitStart..codeStart].ToArray()), at, next);
                     }
 
                     unitStart = codeStart;

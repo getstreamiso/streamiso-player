@@ -9,7 +9,7 @@ namespace StreamIso.Player;
 /// <summary>
 /// The picture and sound the browsers get:
 ///
-///   libVLC ─┬─ pictures ─ (fixed rate, the last one repeated on still menus) ─ ffmpeg/x264 ─ H.264 ─┬─ WebRTC viewers
+///   libVLC ─┬─ pictures ─ (as shown, the last one repeated on still menus) ─── ffmpeg/x264 ─ H.264 ─┬─ WebRTC viewers
 ///           │                                                                                    └─ HLS (on demand)
 ///           └─ sound ─ AudioClock (steady 20 ms) ─┬─ Opus ─ WebRTC viewers
 ///                                                 └─ PCM ─ HLS
@@ -81,13 +81,20 @@ sealed class Broadcaster
         new Thread(() => Pump(stop)) { IsBackground = true, Name = "frame-pump" }.Start();
     }
 
-    // Feeds the encoder at a fixed rate with the latest picture, and replaces the encoder when the picture's size
-    // or display aspect changes. With nobody watching, nothing is encoded.
+    // Without a new picture for this long, the last one is repeated: a still menu, a pause.
+    static readonly TimeSpan Still = TimeSpan.FromMilliseconds(100);
+
+    // Feeds the encoder with each picture as libVLC shows it, so a film keeps its own pace: at a fixed 30 a second,
+    // one in four of a film's 24 was sent twice, and it moved in jerks. No more than the settings' pictures a second,
+    // and on a still menu the last one again, at that rate. The encoder is replaced when the picture's size, display
+    // aspect or rate changes. With nobody watching, nothing is encoded.
     void Pump(CancellationToken stop)
     {
-        var clock = Stopwatch.StartNew();
-        var next = clock.Elapsed;
-        var tick = 0;
+        var slot = TimeSpan.Zero; // when the settings' rate has room for the next picture
+        var last = TimeSpan.Zero; // when the last one was sent
+        var still = true;
+        var looked = TimeSpan.Zero;
+        var rate = 0;
         byte[]? black = null;
         while (!stop.IsCancellationRequested)
         {
@@ -95,16 +102,17 @@ sealed class Broadcaster
             var tuning = Capped(full, adapt.Cap);
             var gpu = Gpu.Use(tuning);
             var period = TimeSpan.FromSeconds(1.0 / tuning.Fps);
-            next += period;
-            var wait = next - clock.Elapsed;
-            if (wait > TimeSpan.Zero)
+            var wait = last + (still ? period : Still) - Vlc.Now;
+            var fresh = vlc.WaitPicture(wait > TimeSpan.Zero ? wait : TimeSpan.Zero);
+            if (fresh && Vlc.Now < slot - period * 0.4)
             {
-                Thread.Sleep(wait);
+                continue; // more pictures than the settings send; if it is the last one, it goes out as a still
             }
-            else if (wait < -period * 5)
-            {
-                next = clock.Elapsed; // fell far behind: do not try to catch up
-            }
+
+            still = !fresh;
+            last = Vlc.Now;
+            // A picture late by up to half its time does not cost the next one its place.
+            slot = (slot > last - period * 0.5 ? slot : last - period * 0.5) + period;
 
             if (viewers.IsEmpty && !Hls.Active)
             {
@@ -117,7 +125,7 @@ sealed class Broadcaster
                 continue;
             }
 
-            var (pixels, width, height) = vlc.Take();
+            var (pixels, width, height, at) = vlc.Take();
             var aspect = 0.0;
             if (pixels is null)
             {
@@ -127,38 +135,59 @@ sealed class Broadcaster
                 pixels = black ??= Black(width, height);
             }
 
+            if (still)
+            {
+                at = last;
+            }
+
             // The aspect can arrive after the first pictures: look again now and then.
-            if (reshape || ++tick % tuning.Fps == 0 || video is null || keyframeWanted || video.Tuning != tuning || video.Gpu != gpu)
+            if (reshape || last - looked > TimeSpan.FromSeconds(1) || video is null || keyframeWanted || video.Tuning != tuning || video.Gpu != gpu)
             {
                 reshape = false;
+                looked = last;
+                rate = tuning.Fps;
                 if (aspect == 0)
                 {
-                    aspect = vlc.DisplayAspect();
+                    (aspect, var own) = vlc.Shape();
+                    if (own >= 10 && Math.Round(own) < rate)
+                    {
+                        rate = (int)Math.Round(own);
+                    }
                 }
 
                 var (outWidth, outHeight) = OutputSize(width, height, aspect, Screen.Height);
                 if (keyframeWanted || video is null || video.Width != width || video.Height != height
-                    || video.OutWidth != outWidth || video.OutHeight != outHeight || video.Tuning != tuning || video.Gpu != gpu)
+                    || video.OutWidth != outWidth || video.OutHeight != outHeight || video.Rate != rate || video.Tuning != tuning || video.Gpu != gpu)
                 {
                     keyframeWanted = false;
                     video?.Dispose();
-                    video = new VideoEncoder(tuning, width, height, outWidth, outHeight, gpu);
+                    video = new VideoEncoder(tuning, width, height, outWidth, outHeight, rate, gpu);
                     Volatile.Write(ref sendingRate, outHeight > 720 ? tuning.BlurayBitrate : tuning.Bitrate);
                     Volatile.Write(ref fullRate, outHeight > 720 ? full.BlurayBitrate : full.Bitrate);
                     video.AccessUnit += Send;
                 }
             }
 
-            if (!video!.Write(pixels) && video.Gpu && video.Stopped)
+            if (!video!.Write(pixels, at) && video.Gpu && video.Stopped)
             {
                 Gpu.Failed(); // the next picture starts an encoder on the CPU
             }
         }
     }
 
-    void Send(byte[] unit)
+    TimeSpan stamped; // the time the next picture's RTP timestamp stands for
+
+    // Each picture's RTP timestamp follows the time it was shown, whatever the pace (and through a new encoder,
+    // which loses the last picture of the one before).
+    void Send(byte[] unit, TimeSpan at, TimeSpan next)
     {
-        var duration = (uint)(90000 / settings.Tuning.Fps);
+        if (stamped == default || at - stamped > TimeSpan.FromSeconds(1) || stamped > next)
+        {
+            stamped = at;
+        }
+
+        var duration = (uint)Math.Max(1, Math.Round((next - stamped).TotalSeconds * 90000));
+        stamped += TimeSpan.FromSeconds(duration / 90000.0);
         foreach (var pc in viewers.Keys)
         {
             if (pc.connectionState == RTCPeerConnectionState.connected)
