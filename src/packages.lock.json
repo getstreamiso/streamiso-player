@@ -4,15 +4,15 @@
     "net10.0": {
       "LibVLCSharp": {
         "type": "Direct",
-        "requested": "[3.9.0, )",
-        "resolved": "3.9.0",
-        "contentHash": "wydvN5kotK5y/ZRC04/F6YUqesJCzdixaItRkR8L0/nOLSs2/BJ7rKRbU7BxkxpKIBqlN8EpuXxH/fQEZEHtuw=="
+        "requested": "[3.10.2, )",
+        "resolved": "3.10.2",
+        "contentHash": "WNLHBIK5QcOH0kNGBGupKC9Ds3hksPthHyp6ueE8zG5Hy/6EBwAU0BbMqukBCdLatCOY+V9DYHDwSVSXSmPGSA=="
       },
       "SIPSorcery": {
         "type": "Direct",
-        "requested": "[10.0.24, )",
-        "resolved": "10.0.24",
-        "contentHash": "Hu0tNoxB4AJWEsWr9Lm2rTzicrfDsxmggaf8BVmop3gyPr2xm0T90YQ/c+sPVZdABuRR32fFcqN9sUI84IVJEQ==",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "cmLf8kUxCZJ7ZZXPhOL8dmLykidvhVH2iZtFGcOLg457RVYwJCLEqPJw8hKLGew8SR21MkoEJiXOD72GKlA5ow==",
         "dependencies": {
           "BouncyCastle.Cryptography": "2.7.0",
           "CommunityToolkit.HighPerformance": "8.4.2",
@@ -20,7 +20,7 @@
           "DnsClient": "1.8.0",
           "Microsoft.Extensions.Logging.Abstractions": "10.0.11",
           "SIPSorcery.WebSocketSharp": "0.0.1",
-          "SIPSorceryMedia.Abstractions": "10.0.24"
+          "SIPSorceryMedia.Abstractions": "11.0.1"
         }
       },
       "BouncyCastle.Cryptography": {
@@ -63,8 +63,8 @@
       },
       "SIPSorceryMedia.Abstractions": {
         "type": "Transitive",
-        "resolved": "10.0.24",
-        "contentHash": "EiQOfvVw1GdDeD+ig0wUTTq5FHwfqnm49lRhc0S79q14YofJybhuKjYJ2R1CgfprZzcJe3tIZbYcpL8fhAvoCA==",
+        "resolved": "11.0.1",
+        "contentHash": "ZqIzsErfhPtQQEJDz+dWfOG/W06IPXiSi27WGf98gxg8tkVmx1nISlwLRJxVmB77nlNleiWU/fQsq2zD68iD7w==",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "8.4.2",
           "Microsoft.Extensions.Logging.Abstractions": "10.0.11"
