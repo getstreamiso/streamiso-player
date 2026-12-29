@@ -21,7 +21,9 @@ FROM eclipse-temurin:11-jre AS java
 # skips, opened in the film, with no way to its menus (Acquaria). vlc/dvdnav-menu-buttons.patch: the selected button of an
 # animated menu went out each time the animation started over, and came a moment after the first picture when the disc
 # opened (Scooby-Doo); vlc/spudec-first-picture.patch, in its DVD subtitles module, is for the latter too.
-# vlc/dvdnav-leave-still.patch: a title, a chapter or a menu opened from a still menu stayed at that menu. And its
+# vlc/dvdnav-leave-still.patch: a title, a chapter or a menu opened from a still menu stayed at that menu.
+# vlc/dvdnav-aspect.patch: the disc's 4:3 or 16:9 was read and then lost (a success taken for a failure), so a disc that
+# opened paused showed in the wrong shape until it played (Peter Pan's second one). And its
 # Blu-ray module (vlc/bluray-menu-layer.patch): a disc opened with its Java menus keeps their
 # layer over the film, as large as it and empty, and VLC blended all of it into each picture: too much for a small
 # server. Now only the part that shows is blended.
@@ -44,6 +46,7 @@ RUN set -eux; \
     patch -p1 < /dvdnav-first-play.patch; \
     patch -p1 < /dvdnav-menu-buttons.patch; \
     patch -p1 < /dvdnav-leave-still.patch; \
+    patch -p1 < /dvdnav-aspect.patch; \
     patch -p1 < /spudec-first-picture.patch; \
     patch -p1 < /bluray-menu-layer.patch; \
     cd modules/access; \

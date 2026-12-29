@@ -31,6 +31,7 @@ sealed class Broadcaster
     VideoEncoder? video;
     volatile bool reshape = true;
     volatile bool keyframeWanted;
+    readonly KeyframeRequests requests = new();
 
     /// <summary>Keys from a viewer's data channel ("up", "down", "left", "right", "ok").</summary>
     public event Action<string>? Key;
@@ -158,7 +159,7 @@ sealed class Broadcaster
                 rate = Math.Min(UsualFps, tuning.MostFps);
                 if (aspect == 0)
                 {
-                    (aspect, var own) = vlc.Shape();
+                    (aspect, var own) = vlc.Shape(width, height);
                     if (own >= 10)
                     {
                         doubled |= pace > own * 1.7;
@@ -171,6 +172,7 @@ sealed class Broadcaster
                     || video.OutWidth != outWidth || video.OutHeight != outHeight || video.Rate != rate || video.Tuning != tuning || video.Gpu != gpu)
                 {
                     keyframeWanted = false;
+                    requests.Sent(Vlc.Now);
                     video?.Dispose();
                     video = new VideoEncoder(tuning, width, height, outWidth, outHeight, rate, gpu);
                     Volatile.Write(ref sendingRate, outHeight > 720 ? tuning.BlurayBitrate : tuning.Bitrate);
@@ -270,6 +272,10 @@ sealed class Broadcaster
         return (outWidth, outHeight);
     }
 
+    // What a Chromium browser that only receives signs its reports with, for picture and sound alike. It is not in its
+    // offer, and SIPSorcery drops the reports of senders it does not know: the losses, the requests for a keyframe.
+    const uint OnlyWatching = 1;
+
     /// <summary>
     /// Answers a browser's offer. hosts are the addresses the browser may reach this server at: each becomes a
     /// host candidate on the viewer's UDP port (the container's own addresses mean nothing to the browser).
@@ -302,10 +308,21 @@ sealed class Broadcaster
                 }
             }
         };
-        pc.OnReceiveReport += (_, media, report) =>
+        pc.OnReceiveReport += (_, _, report) =>
         {
-            // the browser's receiver report: the share of the video's packets lost since its last one
-            if (media != SDPMediaTypesEnum.video || report.ReceiverReport?.ReceptionReports is not { Count: > 0 } samples)
+            // The browser cannot go on without a whole picture: packets lost, or its decoder started over (a Samsung TV's
+            // does, half a second after the first picture, and shows black until it gets one).
+            if (report.Feedback?.Header is { PacketType: RTCPReportTypesEnum.PSFB } header
+                && header.PayloadFeedbackMessageType is PSFBFeedbackTypesEnum.PLI or PSFBFeedbackTypesEnum.FIR
+                && requests.Take(Vlc.Now))
+            {
+                keyframeWanted = true;
+            }
+
+            // the browser's receiver report: the share of the video's packets lost since its last one (the sound's reports
+            // come here too, see OnlyWatching)
+            var samples = report.ReceiverReport?.ReceptionReports?.Where(s => s.SSRC == pc.VideoLocalTrack.Ssrc).ToList();
+            if (samples is not { Count: > 0 })
             {
                 return;
             }
@@ -331,6 +348,11 @@ sealed class Broadcaster
             pc.close();
             ports.Release(port);
             throw new InvalidOperationException("offer refused: " + result);
+        }
+
+        if (pc.VideoRemoteTrack is { Ssrc: 0 } watching)
+        {
+            watching.Ssrc = OnlyWatching;
         }
 
         var answer = pc.createAnswer();

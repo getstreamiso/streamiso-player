@@ -55,6 +55,7 @@ Each session `<n>` has its own:
 | `src/AudioEncoder.cs` | Opus |
 | `src/Broadcaster.cs` | The frame pump (each picture goes out as libVLC shows it, so a film keeps its 24 a second; the settings may set a most; between two videos of a disc the last picture stays, and the gap stays in the timestamps, so the sound keeps in step) and the WebRTC viewers, and the encoder threads' share |
 | `src/Adapt.cs` | Quality that follows the network: the viewers' RTCP receiver reports of lost packets (the worst viewer's) lower the session's bit rate to 70% (5% lost twice in a row, 4 s apart at least, never below 500 kbit/s); 20 s without losses bring it up 30% a step, back to the settings' (or the catalog's cap). Each change starts the encoder again, a hiccup under a second; `GET /<n>/api/room/quality` gives it as `network`. The plain video (HLS) has no reports and is left alone |
+| `src/KeyframeRequests.cs` | Which of the browsers' requests for a whole picture (RTCP PLI, FIR) to answer with a new encoder: two in any four seconds. A Samsung TV starts its decoder over half a second after the first picture, and shows black until it gets one |
 | `src/RtcPorts.cs` | The UDP ports the sessions' viewers share |
 | `src/Hls.cs` | The plain video for TVs without working WebRTC |
 

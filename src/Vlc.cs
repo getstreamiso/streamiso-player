@@ -192,17 +192,18 @@ sealed class Vlc : IDisposable
     /// <summary>
     /// Display aspect (width / height) of the current video stream, from its sample aspect ratio: a DVD stores
     /// 720x480 or 720x576 with non-square pixels, flagged 4:3 or 16:9. And its pictures a second (23.976 for most
-    /// films on Blu-ray). 0 when libVLC does not know yet.
+    /// films on Blu-ray). 0 when libVLC does not know yet. width and height are the picture's (see <see cref="Take"/>): on
+    /// a disc that opened paused, libVLC lists the stream with its sample aspect ratio but still without its size.
     /// </summary>
-    public (double Aspect, double Fps) Shape()
+    public (double Aspect, double Fps) Shape(int width, int height)
     {
         lock (rebuildGate)
         {
-            return ShapeOf(player);
+            return ShapeOf(player, width, height);
         }
     }
 
-    static (double Aspect, double Fps) ShapeOf(MediaPlayer player)
+    static (double Aspect, double Fps) ShapeOf(MediaPlayer player, int width, int height)
     {
         var media = player.Media;
         if (media is null)
@@ -214,7 +215,7 @@ sealed class Vlc : IDisposable
         MediaTrack? best = null;
         foreach (var track in media.Tracks)
         {
-            if (track.TrackType != TrackType.Video || track.Data.Video.SarDen == 0 || track.Data.Video.Height == 0)
+            if (track.TrackType != TrackType.Video || track.Data.Video.SarDen == 0)
             {
                 continue;
             }
@@ -237,7 +238,8 @@ sealed class Vlc : IDisposable
         }
 
         var v = t.Data.Video;
-        return ((double)v.Width * v.SarNum / (v.Height * v.SarDen), v.FrameRateDen == 0 ? 0 : (double)v.FrameRateNum / v.FrameRateDen);
+        var (w, h) = v.Height == 0 ? (width, height) : ((int)v.Width, (int)v.Height);
+        return ((double)w * v.SarNum / (h * (double)v.SarDen), v.FrameRateDen == 0 ? 0 : (double)v.FrameRateNum / v.FrameRateDen);
     }
 
     uint Format(ref IntPtr opaque, IntPtr chroma, ref uint w, ref uint h, ref uint pitches, ref uint lines)
