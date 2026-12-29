@@ -2,8 +2,8 @@
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY src/StreamIso.Player.csproj ./
-RUN dotnet restore -r linux-x64
+COPY src/StreamIso.Player.csproj src/packages.lock.json ./
+RUN dotnet restore -r linux-x64 --locked-mode
 COPY src/ ./
 RUN dotnet publish -c Release -r linux-x64 --self-contained --no-restore -o /out -p:DebugType=none
 

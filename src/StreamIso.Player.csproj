@@ -8,7 +8,14 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <RuntimeIdentifiers>linux-x64</RuntimeIdentifiers>
+    <!-- packages.lock.json: the image is built with these packages, checked by their hashes -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="StreamIso.Player.Tests" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- libVLC bindings; the native libVLC is Debian's (player/Dockerfile). -->
