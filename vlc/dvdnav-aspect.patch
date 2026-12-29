@@ -1,0 +1,13 @@
+--- a/modules/access/dvdnav.c
++++ b/modules/access/dvdnav.c
+@@ -1020,8 +1020,8 @@
+         }
+ 
+         uint32_t i_width, i_height;
+-        if( dvdnav_get_video_resolution( p_sys->dvdnav,
+-                                         &i_width, &i_height ) )
++        if( dvdnav_get_video_resolution( p_sys->dvdnav, &i_width,
++                                &i_height ) != DVDNAV_STATUS_OK )
+             i_width = i_height = 0;
+         switch( dvdnav_get_video_aspect( p_sys->dvdnav ) )
+         {
