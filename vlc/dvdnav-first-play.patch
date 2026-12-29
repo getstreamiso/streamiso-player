@@ -1,0 +1,189 @@
+--- a/modules/access/dvdnav.c
++++ b/modules/access/dvdnav.c
+@@ -159,6 +159,8 @@
+     es_out_id_t *title_menu_es; /* see TitleMenuUpdate */
+     block_t *p_still; /* see StillRepeat */
+     bool b_still;
++    bool b_first_play; /* see FirstPlay */
++    bool b_first_menu; /* the disc's own start led to a menu */
+ 
+     /* Aspect ration */
+     struct {
+@@ -183,6 +185,8 @@
+ static int DemuxBlock( demux_t *, const uint8_t *, int );
+ static void DemuxForceStill( demux_t * );
+ static void StillRepeat( demux_t * );
++static void SelectLanguages( demux_t * );
++static bool FirstPlay( demux_t * );
+ 
+ static void DemuxTitles( demux_t * );
+ static void ESSubtitleUpdate( demux_t * );
+@@ -218,7 +222,6 @@
+     demux_t     *p_demux = (demux_t*)p_this;
+     demux_sys_t *p_sys;
+     int         i_angle;
+-    char        *psz_code;
+ 
+     assert( p_dvdnav );
+ 
+@@ -242,44 +245,7 @@
+         msg_Warn( p_demux, "cannot set PGC positioning flag" );
+     }
+ 
+-    /* Set menu language */
+-    psz_code = DemuxGetLanguageCode( p_demux, "menu-language" );
+-    if( dvdnav_menu_language_select( p_sys->dvdnav, psz_code ) !=
+-        DVDNAV_STATUS_OK )
+-    {
+-        msg_Warn( p_demux, "can't set menu language to '%s' (%s)",
+-                  psz_code, dvdnav_err_to_string( p_sys->dvdnav ) );
+-        /* We try to fall back to 'en' */
+-        if( strcmp( psz_code, LANGUAGE_DEFAULT ) )
+-            dvdnav_menu_language_select( p_sys->dvdnav, (char*)LANGUAGE_DEFAULT );
+-    }
+-    free( psz_code );
+-
+-    /* Set audio language */
+-    psz_code = DemuxGetLanguageCode( p_demux, "audio-language" );
+-    if( dvdnav_audio_language_select( p_sys->dvdnav, psz_code ) !=
+-        DVDNAV_STATUS_OK )
+-    {
+-        msg_Warn( p_demux, "can't set audio language to '%s' (%s)",
+-                  psz_code, dvdnav_err_to_string( p_sys->dvdnav ) );
+-        /* We try to fall back to 'en' */
+-        if( strcmp( psz_code, LANGUAGE_DEFAULT ) )
+-            dvdnav_audio_language_select( p_sys->dvdnav, (char*)LANGUAGE_DEFAULT );
+-    }
+-    free( psz_code );
+-
+-    /* Set spu language */
+-    psz_code = DemuxGetLanguageCode( p_demux, "sub-language" );
+-    if( dvdnav_spu_language_select( p_sys->dvdnav, psz_code ) !=
+-        DVDNAV_STATUS_OK )
+-    {
+-        msg_Warn( p_demux, "can't set spu language to '%s' (%s)",
+-                  psz_code, dvdnav_err_to_string( p_sys->dvdnav ) );
+-        /* We try to fall back to 'en' */
+-        if( strcmp( psz_code, LANGUAGE_DEFAULT ) )
+-            dvdnav_spu_language_select(p_sys->dvdnav, (char*)LANGUAGE_DEFAULT );
+-    }
+-    free( psz_code );
++    SelectLanguages( p_demux );
+ 
+     DemuxTitles( p_demux );
+ 
+@@ -303,7 +269,11 @@
+             /* Try going to menu root */
+             if( dvdnav_menu_call( p_sys->dvdnav, DVD_MENU_Root ) !=
+                 DVDNAV_STATUS_OK )
++            {
++                p_sys->b_first_play = FirstPlay( p_demux );
++                if( !p_sys->b_first_play )
+                     msg_Warn( p_demux, "cannot go to dvd menu" );
++            }
+         }
+     }
+ 
+@@ -671,7 +641,8 @@
+         case DEMUX_SET_TITLE:
+             i = va_arg( args, int );
+             if( i == 0 && dvdnav_menu_call( p_sys->dvdnav, DVD_MENU_Root )
+-                  != DVDNAV_STATUS_OK )
++                  != DVDNAV_STATUS_OK
++             && !( p_sys->b_first_menu && FirstPlay( p_demux ) ) )
+             {
+                 msg_Warn( p_demux, "cannot set title/chapter" );
+                 return VLC_EGENERIC;
+@@ -801,7 +772,8 @@
+             {
+                 msg_Warn( p_demux, "cannot select Title menu" );
+                 if( dvdnav_menu_call( p_sys->dvdnav, DVD_MENU_Root )
+-                    != DVDNAV_STATUS_OK )
++                    != DVDNAV_STATUS_OK
++                 && !( p_sys->b_first_menu && FirstPlay( p_demux ) ) )
+                 {
+                     msg_Warn( p_demux, "cannot select Root menu" );
+                     return VLC_EGENERIC;
+@@ -1055,6 +1027,10 @@
+         msg_Dbg( p_demux, "     - cell_start=%"PRId64, event->cell_start );
+         msg_Dbg( p_demux, "     - pg_start=%"PRId64, event->pg_start );
+ 
++        if( p_sys->b_first_play && ( dvdnav_is_domain_vmgm( p_sys->dvdnav ) ||
++                                     dvdnav_is_domain_vtsm( p_sys->dvdnav ) ) )
++            p_sys->b_first_menu = true;
++
+         /* Store the length in time of the current PGC */
+         p_sys->i_pgc_length = event->pgc_length / 90 * 1000;
+         p_sys->i_vobu_index = 0;
+@@ -1561,6 +1537,71 @@
+ }
+ 
+ /*****************************************************************************
++ * SelectLanguages: the menu, audio and subtitle languages of the options
++ *****************************************************************************/
++static void SelectLanguages( demux_t *p_demux )
++{
++    demux_sys_t *p_sys = p_demux->p_sys;
++    char *psz_code;
++
++    /* Set menu language */
++    psz_code = DemuxGetLanguageCode( p_demux, "menu-language" );
++    if( dvdnav_menu_language_select( p_sys->dvdnav, psz_code ) !=
++        DVDNAV_STATUS_OK )
++    {
++        msg_Warn( p_demux, "can't set menu language to '%s' (%s)",
++                  psz_code, dvdnav_err_to_string( p_sys->dvdnav ) );
++        /* We try to fall back to 'en' */
++        if( strcmp( psz_code, LANGUAGE_DEFAULT ) )
++            dvdnav_menu_language_select( p_sys->dvdnav, (char*)LANGUAGE_DEFAULT );
++    }
++    free( psz_code );
++
++    /* Set audio language */
++    psz_code = DemuxGetLanguageCode( p_demux, "audio-language" );
++    if( dvdnav_audio_language_select( p_sys->dvdnav, psz_code ) !=
++        DVDNAV_STATUS_OK )
++    {
++        msg_Warn( p_demux, "can't set audio language to '%s' (%s)",
++                  psz_code, dvdnav_err_to_string( p_sys->dvdnav ) );
++        /* We try to fall back to 'en' */
++        if( strcmp( psz_code, LANGUAGE_DEFAULT ) )
++            dvdnav_audio_language_select( p_sys->dvdnav, (char*)LANGUAGE_DEFAULT );
++    }
++    free( psz_code );
++
++    /* Set spu language */
++    psz_code = DemuxGetLanguageCode( p_demux, "sub-language" );
++    if( dvdnav_spu_language_select( p_sys->dvdnav, psz_code ) !=
++        DVDNAV_STATUS_OK )
++    {
++        msg_Warn( p_demux, "can't set spu language to '%s' (%s)",
++                  psz_code, dvdnav_err_to_string( p_sys->dvdnav ) );
++        /* We try to fall back to 'en' */
++        if( strcmp( psz_code, LANGUAGE_DEFAULT ) )
++            dvdnav_spu_language_select(p_sys->dvdnav, (char*)LANGUAGE_DEFAULT );
++    }
++    free( psz_code );
++}
++
++/*****************************************************************************
++ * FirstPlay: goes back to the start of the disc, as a DVD player begins it.
++ * The menus of some discs open only after their first play program, which sets what they look for (a menu to choose
++ * the language first, for one). Skipping it, as CommonOpen does, no menu can be reached.
++ *****************************************************************************/
++static bool FirstPlay( demux_t *p_demux )
++{
++    demux_sys_t *p_sys = p_demux->p_sys;
++
++    /* dvdnav_reset() forgets the callbacks of a disc read through a stream */
++    if( p_demux->s != NULL || dvdnav_reset( p_sys->dvdnav ) != DVDNAV_STATUS_OK )
++        return false;
++    msg_Dbg( p_demux, "no menu to go to: from the start of the disc" );
++    SelectLanguages( p_demux ); /* the reset forgets them too */
++    return true;
++}
++
++/*****************************************************************************
+  * StillRepeat: sends a still picture (a VOBU with a single one, then only sound) twice more.
+  * After moving pictures and with no jump between, the decoder hands over the picture it held and forgets that the
+  * sequence ended: the still would stay in it until the next picture, often when its sound is over. The
