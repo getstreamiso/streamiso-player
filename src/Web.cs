@@ -280,11 +280,21 @@ sealed class Web
         ctx.Response.Close();
     }
 
+    const int MaxBody = 256 * 1024; // a browser's offer, the biggest, is some 10 KB
+
+    // The JSON sent, or null when it is not valid or too big (this also reads what comes before any login).
     static async Task<T?> Body<T>(HttpListenerContext ctx)
         where T : class
     {
         using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
-        var text = await reader.ReadToEndAsync();
+        var buffer = new char[MaxBody + 1];
+        var length = await reader.ReadBlockAsync(buffer);
+        if (length > MaxBody)
+        {
+            return null;
+        }
+
+        var text = new string(buffer, 0, length);
         try
         {
             return JsonSerializer.Deserialize<T>(text, Json);
