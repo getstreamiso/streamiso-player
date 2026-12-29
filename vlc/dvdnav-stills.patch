@@ -1,0 +1,116 @@
+--- a/modules/access/dvdnav.c
++++ b/modules/access/dvdnav.c
+@@ -157,6 +157,8 @@
+     uint8_t  palette[4][4];
+     bool b_spu_change;
+     es_out_id_t *title_menu_es; /* see TitleMenuUpdate */
++    block_t *p_still; /* see StillRepeat */
++    bool b_still;
+ 
+     /* Aspect ration */
+     struct {
+@@ -180,6 +182,7 @@
+ static int Demux( demux_t * );
+ static int DemuxBlock( demux_t *, const uint8_t *, int );
+ static void DemuxForceStill( demux_t * );
++static void StillRepeat( demux_t * );
+ 
+ static void DemuxTitles( demux_t * );
+ static void ESSubtitleUpdate( demux_t * );
+@@ -558,6 +561,7 @@
+         vlc_input_title_Delete( p_sys->title[i] );
+     TAB_CLEAN( p_sys->i_title, p_sys->title );
+ 
++    block_ChainRelease( p_sys->p_still );
+     dvdnav_close( p_sys->dvdnav );
+     free( p_sys );
+ }
+@@ -675,7 +679,7 @@
+ 
+             if( i != 0 )
+             {
+-                dvdnav_still_skip( p_sys->dvdnav );
++                /* No dvdnav_still_skip() here: with no still on, it skips the next one, such as the disc's menu */
+                 if( dvdnav_title_play( p_sys->dvdnav, i ) != DVDNAV_STATUS_OK )
+                 {
+                     msg_Warn( p_demux, "cannot set title/chapter" );
+@@ -876,7 +880,10 @@
+         if( p_sys->i_vobu_index > 0 )
+         {
+             if( p_sys->i_vobu_flush == p_sys->i_vobu_index )
++            {
+                 DemuxForceStill( p_demux );
++                StillRepeat( p_demux );
++            }
+             p_sys->i_vobu_index++;
+         }
+         break;
+@@ -1079,6 +1086,9 @@
+     {
+         p_sys->i_vobu_index = 1;
+         p_sys->i_vobu_flush = 0;
++        p_sys->b_still = false;
++        block_ChainRelease( p_sys->p_still );
++        p_sys->p_still = NULL;
+ 
+         /* Look if we have need to force a flush (and when) */
+         const pci_t *p_pci = dvdnav_get_current_nav_pci( p_sys->dvdnav );
+@@ -1096,7 +1106,10 @@
+             else if( p_dsi_gi->vobu_2ndref_ea != 0 )
+                 p_sys->i_vobu_flush = p_dsi_gi->vobu_2ndref_ea;
+             else if( p_dsi_gi->vobu_1stref_ea != 0 )
++            {
+                 p_sys->i_vobu_flush = p_dsi_gi->vobu_1stref_ea;
++                p_sys->b_still = true; /* one picture */
++            }
+         }
+ 
+ #ifdef DVDNAV_DEBUG
+@@ -1500,6 +1513,12 @@
+                         }
+                         else tk->i_next_block_flags = BLOCK_FLAG_CELL_DISCONTINUITY;
+                     }
++                    if( p_sys->b_still && i_id == 0xe0 )
++                    {
++                        block_t *p_copy = block_Duplicate( p_pkt );
++                        if( p_copy )
++                            block_ChainAppend( &p_sys->p_still, p_copy );
++                    }
+                     p_pkt->i_flags |= i_next_block_flags;
+                     es_out_Send( p_demux->out, tk->es, p_pkt );
+                 }
+@@ -1541,6 +1560,34 @@
+ }
+ 
+ /*****************************************************************************
++ * StillRepeat: sends a still picture (a VOBU with a single one, then only sound) twice more.
++ * After moving pictures and with no jump between, the decoder hands over the picture it held and forgets that the
++ * sequence ended: the still would stay in it until the next picture, often when its sound is over. The
++ * deinterlacer may hold one more.
++ *****************************************************************************/
++static void StillRepeat( demux_t *p_demux )
++{
++    demux_sys_t *p_sys = p_demux->p_sys;
++    ps_track_t *tk = &p_sys->tk[ps_id_to_tk(0xe0)];
++
++    p_sys->b_still = false;
++    for( int i = 1; i <= 2 && tk->es; i++ )
++        for( const block_t *p = p_sys->p_still; p; p = p->p_next )
++        {
++            block_t *p_copy = block_Duplicate( (block_t *)p );
++            if( !p_copy )
++                break;
++            if( p_copy->i_pts > VLC_TICK_INVALID )
++                p_copy->i_pts += i * CLOCK_FREQ / 10;
++            if( p_copy->i_dts > VLC_TICK_INVALID )
++                p_copy->i_dts += i * CLOCK_FREQ / 10;
++            es_out_Send( p_demux->out, tk->es, p_copy );
++        }
++    block_ChainRelease( p_sys->p_still );
++    p_sys->p_still = NULL;
++}
++
++/*****************************************************************************
+  * ESNew: register a new elementary stream
+  *****************************************************************************/
+ static void ESNew( demux_t *p_demux, int i_id )
