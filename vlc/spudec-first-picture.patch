@@ -1,0 +1,49 @@
+--- a/modules/codec/spudec/spudec.c
++++ b/modules/codec/spudec/spudec.c
+@@ -32,6 +32,7 @@
+ #include <vlc_common.h>
+ #include <vlc_plugin.h>
+ #include <vlc_codec.h>
++#include <vlc_input.h>
+ 
+ #include "spudec.h"
+ 
+@@ -144,6 +145,29 @@
+ }
+ 
+ /*****************************************************************************
++ * WaitVout: waits for the first picture's video output, at most a second.
++ * With none yet, decoder_NewSubpicture() looks again only every 200 ms: a disc's menu showed for a moment without
++ * its selected button.
++ *****************************************************************************/
++static void WaitVout( decoder_t *p_dec )
++{
++    vlc_object_t *p_parent = p_dec->obj.parent;
++    if( !p_parent || !p_parent->obj.object_type || strcmp( p_parent->obj.object_type, "input" ) )
++        return;
++
++    for( int i = 0; i < 1000; i++ )
++    {
++        vout_thread_t *p_vout = input_GetVout( (input_thread_t *)p_parent );
++        if( p_vout )
++        {
++            vlc_object_release( (vlc_object_t *)p_vout );
++            return;
++        }
++        msleep( CLOCK_FREQ / 1000 );
++    }
++}
++
++/*****************************************************************************
+  * Decode:
+  *****************************************************************************/
+ static int Decode( decoder_t *p_dec, block_t *p_block )
+@@ -176,6 +200,8 @@
+     p_sys->i_pts = p_spu_block->i_pts;
+     block_ChainRelease( p_spu_block );
+ 
++    WaitVout( p_dec );
++
+     /* Parse and decode */
+     ParsePacket( p_dec, decoder_QueueSub );
+ 

@@ -1,0 +1,185 @@
+--- a/modules/access/dvdnav.c
++++ b/modules/access/dvdnav.c
+@@ -161,6 +161,13 @@
+     bool b_still;
+     bool b_first_play; /* see FirstPlay */
+     bool b_first_menu; /* the disc's own start led to a menu */
++    struct { int32_t i_title, i_pgcn; int i_cell; } cell, spu_cell; /* see ESSubtitleUpdate */
++    es_out_id_t *spu_es;
++    bool b_replay;          /* the menu's animation starts over: see DVDNAV_CELL_CHANGE */
++    bool b_shown;           /* ... and all of it was shown before that */
++    vlc_tick_t i_end;       /* when the last VOBU sent ends */
++    vlc_tick_t i_offset;    /* added to the disc's times */
++    enum { FIRST_NONE, FIRST_SENT, FIRST_DONE } first_buttons; /* see DemuxBlock */
+ 
+     /* Aspect ration */
+     struct {
+@@ -184,6 +191,10 @@
+ static int Demux( demux_t * );
+ static int DemuxBlock( demux_t *, const uint8_t *, int );
+ static void DemuxForceStill( demux_t * );
++static void ResetPcr( demux_t * );
++
++/* The disc's times start at 0: with this added, one can be brought forward. */
++#define TIMES_START (2 * CLOCK_FREQ)
+ static void StillRepeat( demux_t * );
+ static void SelectLanguages( demux_t * );
+ static bool FirstPlay( demux_t * );
+@@ -231,6 +242,7 @@
+ 
+     ps_track_init( p_sys->tk );
+     p_sys->b_readahead = b_readahead;
++    p_sys->i_offset = TIMES_START;
+ 
+     /* Configure dvdnav */
+     if( dvdnav_set_readahead_flag( p_sys->dvdnav, p_sys->b_readahead ) !=
+@@ -805,6 +817,29 @@
+ 
+     return i_result;
+ }
++/* Whether the menu cell playing is the one its buttons were last selected in. */
++static bool SameMenuCell( const demux_sys_t *p_sys )
++{
++    return p_sys->spu_es && p_sys->cell.i_title == 0 && p_sys->cell.i_pgcn >= 0 &&
++           p_sys->cell.i_title == p_sys->spu_cell.i_title && p_sys->cell.i_pgcn == p_sys->spu_cell.i_pgcn &&
++           p_sys->cell.i_cell == p_sys->spu_cell.i_cell;
++}
++
++/*****************************************************************************
++ * ResetPcr: drops what is not shown yet, and the times start over
++ *****************************************************************************/
++static void ResetPcr( demux_t *p_demux )
++{
++    demux_sys_t *p_sys = p_demux->p_sys;
++
++    es_out_Control( p_demux->out, ES_OUT_RESET_PCR );
++    p_sys->b_replay = false;
++    p_sys->i_offset = TIMES_START;
++    p_sys->i_end = VLC_TICK_INVALID;
++    if( p_sys->first_buttons == FIRST_SENT )
++        p_sys->first_buttons = FIRST_NONE; /* dropped */
++}
++
+ /*****************************************************************************
+  * Demux:
+  *****************************************************************************/
+@@ -845,7 +880,7 @@
+         vlc_mutex_unlock( &p_sys->still.lock );
+         if( p_sys->b_reset_pcr )
+         {
+-            es_out_Control( p_demux->out, ES_OUT_RESET_PCR );
++            ResetPcr( p_demux );
+             p_sys->b_reset_pcr = false;
+         }
+         DemuxBlock( p_demux, packet, i_len );
+@@ -961,7 +996,8 @@
+         msg_Dbg( p_demux, "     - domain=%d", event->new_domain );
+ 
+         /* reset PCR */
+-        es_out_Control( p_demux->out, ES_OUT_RESET_PCR );
++        ResetPcr( p_demux );
++        p_sys->spu_es = NULL;
+ 
+         for( int i = 0; i < PS_TK_COUNT; i++ )
+         {
+@@ -1031,6 +1067,21 @@
+                                      dvdnav_is_domain_vtsm( p_sys->dvdnav ) ) )
+             p_sys->b_first_menu = true;
+ 
++        int32_t i_pgn;
++        if( dvdnav_current_title_program( p_sys->dvdnav, &p_sys->cell.i_title, &p_sys->cell.i_pgcn,
++                                          &i_pgn ) != DVDNAV_STATUS_OK )
++            p_sys->cell.i_pgcn = -1;
++        p_sys->cell.i_cell = event->cellN;
++
++        /* An animated menu that starts over: its times go on from the last ones. A reset (VLC does one by itself when
++         * the times go back) would take the buttons off the screen until it has buffered again. */
++        if( p_sys->i_end > VLC_TICK_INVALID && SameMenuCell( p_sys ) )
++        {
++            p_sys->b_replay = true;
++            p_sys->b_shown = p_sys->b_reset_pcr;
++            p_sys->b_reset_pcr = false;
++        }
++
+         /* Store the length in time of the current PGC */
+         p_sys->i_pgc_length = event->pgc_length / 90 * 1000;
+         p_sys->i_vobu_index = 0;
+@@ -1096,7 +1147,15 @@
+          *  - fetch pts (for time display)
+          *  - ...
+          */
++        if( p_sys->first_buttons == FIRST_SENT || p_sys->cur_title > 0 )
++            p_sys->first_buttons = FIRST_DONE;
++        if( p_sys->b_replay && !p_sys->b_shown )
++        {
++            p_sys->i_offset = p_sys->i_end - FROM_SCALE( p_pci_gi->vobu_s_ptm );
++            p_sys->b_replay = false;
++        }
+         DemuxBlock( p_demux, packet, i_len );
++        p_sys->i_end = FROM_SCALE( p_pci_gi->vobu_e_ptm ) + p_sys->i_offset;
+         if( p_sys->b_spu_change )
+         {
+             ButtonUpdate( p_demux, false );
+@@ -1126,7 +1185,7 @@
+         msg_Dbg( p_demux, "DVDNAV_HOP_CHANNEL" );
+         p_sys->i_vobu_index = 0;
+         p_sys->i_vobu_flush = 0;
+-        es_out_Control( p_demux->out, ES_OUT_RESET_PCR );
++        ResetPcr( p_demux );
+         break;
+ 
+     case DVDNAV_WAIT:
+@@ -1390,8 +1449,16 @@
+ 
+         ESNew( p_demux, 0xbd20 + i_spu );
+ 
++        /* An animated menu that starts over: its buttons are the ones on the screen. They stay until they come again,
++         * instead of going out for a moment each time. */
++        bool b_on = false;
++        if( tk->es && tk->es == p_sys->spu_es && SameMenuCell( p_sys ) )
++            es_out_Control( p_demux->out, ES_OUT_GET_ES_STATE, tk->es, &b_on );
++        p_sys->spu_es = tk->es;
++        p_sys->spu_cell = p_sys->cell;
++
+         /* be sure to unselect it (reset) */
+-        if( tk->es )
++        if( tk->es && !b_on )
+         {
+             es_out_Control( p_demux->out, ES_OUT_SET_ES_STATE, tk->es,
+                             (bool)false );
+@@ -1458,7 +1525,13 @@
+             int i_mux_rate;
+             if( !ps_pkt_parse_pack( p_pkt, &i_scr, &i_mux_rate ) )
+             {
+-                es_out_SetPCR( p_demux->out, i_scr + 1 );
++                if( p_sys->b_replay )
++                {
++                    /* all was shown: a little later, so that the first ones are not late */
++                    p_sys->i_offset = p_sys->i_end + CLOCK_FREQ / 5 - i_scr;
++                    p_sys->b_replay = false;
++                }
++                es_out_SetPCR( p_demux->out, i_scr + p_sys->i_offset + 1 );
+                 if( i_mux_rate > 0 ) p_sys->i_mux_rate = i_mux_rate;
+             }
+             block_Release( p_pkt );
+@@ -1479,6 +1552,20 @@
+                 if( tk->es &&
+                     !ps_pkt_parse_pes( VLC_OBJECT(p_demux), p_pkt, tk->i_skip ) )
+                 {
++                    if( p_pkt->i_dts > VLC_TICK_INVALID )
++                        p_pkt->i_dts += p_sys->i_offset;
++                    if( p_pkt->i_pts > VLC_TICK_INVALID )
++                    {
++                        p_pkt->i_pts += p_sys->i_offset;
++                        /* VLC shows the first picture as soon as it has it, ahead of its time (all along a pause).
++                         * The buttons of the menu a disc opens with come as early, or it shows without them. */
++                        if( p_sys->first_buttons != FIRST_DONE && ( i_id & ~0x1f ) == 0xbd20 )
++                        {
++                            p_pkt->i_pts -= CLOCK_FREQ;
++                            p_sys->first_buttons = FIRST_SENT;
++                        }
++                    }
++
+                     int i_next_block_flags = tk->i_next_block_flags;
+                     tk->i_next_block_flags = 0;
+                     if( i_next_block_flags & BLOCK_FLAG_CELL_DISCONTINUITY )
