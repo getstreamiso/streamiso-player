@@ -8,7 +8,7 @@
  
      /* Aspect ration */
      struct {
-@@ -1286,6 +1287,36 @@
+@@ -1286,6 +1287,37 @@
  /*****************************************************************************
   * Update functions:
   *****************************************************************************/
@@ -22,8 +22,9 @@
 +    if( b_menu )
 +    {
 +        int i_spu = dvdnav_get_active_spu_stream( p_sys->dvdnav );
-+        if( i_spu < 0 || i_spu > 0x1f )
++        if( i_spu == -1 )
 +            return;
++        i_spu &= 0x1f; /* 0x80 marks subtitles the disc turned off: its buttons show all the same */
 +        ESNew( p_demux, 0xbd20 + i_spu );
 +        es = p_sys->tk[ps_id_to_tk(0xbd20 + i_spu)].es;
 +        if( !es || es == p_sys->title_menu_es )
@@ -45,7 +46,7 @@
  static void ButtonUpdate( demux_t *p_demux, bool b_mode )
  {
      demux_sys_t *p_sys = p_demux->p_sys;
-@@ -1305,14 +1336,16 @@
+@@ -1305,14 +1337,16 @@
      }
  
      b_button_ok = false;
