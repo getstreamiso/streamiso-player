@@ -113,7 +113,8 @@ sealed record Settings
 /// </summary>
 static class Secrets
 {
-    sealed record Saved(string Viewer, string Admin);
+    // ViewerTokens tells the catalog that this player takes its tokens (see ViewerTokens).
+    sealed record Saved(string Viewer, string Admin, bool ViewerTokens = false);
 
     public static (string Viewer, string Admin) Load(string file)
     {
@@ -122,6 +123,15 @@ static class Secrets
             if (File.Exists(file) && System.Text.Json.JsonSerializer.Deserialize<Saved>(File.ReadAllText(file), Options) is
                 { Viewer.Length: >= 16, Admin.Length: >= 16 } s)
             {
+                if (!s.ViewerTokens)
+                {
+                    Write(file, s with { ViewerTokens = true }); // made by an older player
+                }
+                else if (!OperatingSystem.IsWindows())
+                {
+                    File.SetUnixFileMode(file, Owner);
+                }
+
                 return (s.Viewer, s.Admin);
             }
         }
@@ -130,11 +140,29 @@ static class Secrets
             Log.Write($"{file}: {e.Message}; new passwords are made");
         }
 
-        var made = new Saved(Random(), Random());
-        var tmp = file + ".tmp";
-        File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(made, Options));
-        File.Move(tmp, file, overwrite: true);
+        var made = new Saved(Random(), Random(), true);
+        Write(file, made);
         return (made.Viewer, made.Admin);
+    }
+
+    const UnixFileMode Owner = UnixFileMode.UserRead | UnixFileMode.UserWrite; // of nobody else on the machine
+
+    static void Write(string file, Saved saved)
+    {
+        var tmp = file + ".tmp";
+        File.Delete(tmp);
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = Owner;
+        }
+
+        using (var stream = new FileStream(tmp, options))
+        {
+            System.Text.Json.JsonSerializer.Serialize(stream, saved, Options);
+        }
+
+        File.Move(tmp, file, overwrite: true);
     }
 
     static readonly System.Text.Json.JsonSerializerOptions Options = new() { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower };

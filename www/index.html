@@ -27,7 +27,7 @@
 //                    {streamiso: true, type: "control", allowed}: whether the viewer controls the session (watching
 //                    together); when not, menu keys go to the parent, which asks the catalog, not to the data channel
 // The picture and sound come over WebRTC from the player (one POST with the offer, the answer back); the
-// remote's arrows and OK go back on a data channel, straight to libVLC.
+// remote's arrows and OK go to the parent, which sends them to the catalog.
 // Plain ES5 with no library: TV browsers are old (Tizen 5.5 is Chromium 69 and parses nothing newer).
 (function () {
   "use strict";
@@ -39,6 +39,9 @@
     return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : "";
   }
   var password = param("pwd");
+  // With a token of the catalog (ViewerTokens.cs) the remote's keys go through the catalog, which knows who may
+  // control the session: the player takes none from the data channel.
+  var direct = password.indexOf("v1.") !== 0;
 
   function send(msg) {
     if (!embedded) return;
@@ -218,7 +221,7 @@
     417: "forward", 412: "rewind", 413: "stop", 10009: "back", 461: "back"
   };
   var BACK = { BrowserBack: 1, GoBack: 1 };
-  // Menu keys go straight to libVLC on the data channel; while it is not open, or the viewer does not control the
+  // Menu keys go through the catalog; with an older one, straight to libVLC on the data channel. While it is not open, or the viewer does not control the
   // session, through the catalog.
   var NAV = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "activate",
               Up: "up", Down: "down", Left: "left", Right: "right",
@@ -234,7 +237,7 @@
     } else if (nav) {
       e.preventDefault();
       activity();
-      if (control && channel && channel.readyState === "open") channel.send(nav);
+      if (direct && control && channel && channel.readyState === "open") channel.send(nav);
       else send({ type: "key", action: "nav-" + nav });
     } else {
       activity();

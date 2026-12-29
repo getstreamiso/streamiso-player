@@ -13,8 +13,9 @@ namespace StreamIso.Player;
 ///   GET  /&lt;n&gt;/                  the stream page (www/index.html), opened in the catalog's iframe as
 ///                               /&lt;n&gt;/?usr=...&amp;pwd=...&amp;cast=1; it speaks the postMessage bridge
 ///                               the player page expects (docs/API.md, "The video stream")
-///   POST /&lt;n&gt;/api/webrtc/offer  {sdp, password, host} -> {sdp}: one WebRTC viewer. Open to any origin
-///                               (CORS), for the TV apps' own client
+///   POST /&lt;n&gt;/api/webrtc/offer  {sdp, password, host} -> {sdp}: one WebRTC viewer, with the catalog's token
+///                               (see <see cref="ViewerTokens"/>) as the password. Open to any origin (CORS),
+///                               for the TV apps' own client
 /// and the admin calls the catalog uses (catalog/internal/adapters/playerapi), as Neko's API had them:
 ///   POST /api/login             {username, password} -> {token}, with the admin password (see Secrets); also
 ///                               under a session's number, for every session
@@ -25,7 +26,7 @@ sealed class Web
 {
     readonly Settings settings;
     readonly Func<int, Broadcaster?> session;
-    readonly ConcurrentDictionary<string, DateTime> tokens = new();
+    readonly ConcurrentDictionary<string, DateTime> tokens = new(); // the admin's, with when each was last used
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>session: the stream of session n, or null if there is none.</summary>
@@ -68,6 +69,12 @@ sealed class Web
                 catch (Exception) when (stop.IsCancellationRequested)
                 {
                     return;
+                }
+                catch (Exception e)
+                {
+                    Log.Write("web: " + e.Message); // one request that failed to arrive: the next ones still come
+                    await Task.Delay(200);
+                    continue;
                 }
 
                 _ = Task.Run(() => Handle(ctx));
@@ -120,6 +127,14 @@ sealed class Web
                     if (settings.AdminPassword != "" && Same(login?.Password, settings.AdminPassword))
                     {
                         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+                        foreach (var (old, used) in tokens)
+                        {
+                            if (DateTime.UtcNow - used > TokenLife)
+                            {
+                                tokens.TryRemove(old, out _);
+                            }
+                        }
+
                         tokens[token] = DateTime.UtcNow;
                         await Reply(ctx, 200, new { id = "streamiso", token, profile = new { name = login!.Username, is_admin = true } });
                     }
@@ -130,7 +145,7 @@ sealed class Web
 
                     break;
                 case ("GET", "/api/bluray") or ("GET", "/api/bluray/still") or ("GET", "/api/bluray/sound"):
-                    if (req.Headers["Authorization"] is not { } bdAuth || !bdAuth.StartsWith("Bearer ") || !tokens.ContainsKey(bdAuth[7..]))
+                    if (!Admin(req))
                     {
                         await Reply(ctx, 401, new { message = "no session" });
                         break;
@@ -140,7 +155,7 @@ sealed class Web
                     break;
                 case ("GET", "/api/log"):
                     // the last lines of the player's log, newest first (the admin's token, as the room's calls)
-                    if (req.Headers["Authorization"] is not { } logAuth || !logAuth.StartsWith("Bearer ") || !tokens.ContainsKey(logAuth[7..]))
+                    if (!Admin(req))
                     {
                         await Reply(ctx, 401, new { message = "no session" });
                         break;
@@ -149,7 +164,7 @@ sealed class Web
                     await Reply(ctx, 200, new { lines = LogBook.Lines() });
                     break;
                 case (_, var room) when room.StartsWith("/api/room/"):
-                    if (req.Headers["Authorization"] is not { } auth || !auth.StartsWith("Bearer ") || !tokens.ContainsKey(auth[7..]))
+                    if (!Admin(req))
                     {
                         await Reply(ctx, 401, new { message = "no session" });
                         break;
@@ -167,12 +182,33 @@ sealed class Web
             Log.Write($"{req.HttpMethod} {req.Url?.AbsolutePath} failed: {e.Message}");
             try
             {
-                await Reply(ctx, 500, new { message = e.Message });
+                await Reply(ctx, 500, new { message = "internal error" }); // the log says which
             }
             catch (Exception)
             {
             }
         }
+    }
+
+    // An admin token lapses this long after its last use; the catalog logs in again by itself.
+    static readonly TimeSpan TokenLife = TimeSpan.FromHours(12);
+
+    bool Admin(HttpListenerRequest req)
+    {
+        if (req.Headers["Authorization"] is not { } auth || !auth.StartsWith("Bearer ", StringComparison.Ordinal)
+            || !tokens.TryGetValue(auth[7..], out var used))
+        {
+            return false;
+        }
+
+        if (DateTime.UtcNow - used > TokenLife)
+        {
+            tokens.TryRemove(auth[7..], out _);
+            return false;
+        }
+
+        tokens[auth[7..]] = DateTime.UtcNow;
+        return true;
     }
 
     async Task Room(HttpListenerContext ctx, Broadcaster stream, string method, string path)
@@ -246,7 +282,10 @@ sealed class Web
             return;
         }
 
-        if (!Same(offer.Password, settings.ViewerPassword) && !(settings.AdminPassword != "" && Same(offer.Password, settings.AdminPassword)))
+        var token = ViewerTokens.Valid(offer.Password, stream.Session, settings.AdminPassword, DateTimeOffset.UtcNow);
+        var password = !token && Same(offer.Password, settings.ViewerPassword)
+            && !Tuning.Read(settings.TuningFile, settings.Tuning).ViewerTokens;
+        if (!token && !password)
         {
             await Reply(ctx, 401, new { message = "wrong password" });
             return;
@@ -266,7 +305,7 @@ sealed class Web
             return;
         }
 
-        var answer = await stream.Answer(offer.Sdp, hosts);
+        var answer = await stream.Answer(offer.Sdp, hosts, keys: password);
         await Reply(ctx, 200, new { sdp = answer, type = "answer" });
     }
 
@@ -288,7 +327,8 @@ sealed class Web
     {
         using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
         var buffer = new char[MaxBody + 1];
-        var length = await reader.ReadBlockAsync(buffer);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30)); // a client that sends it drop by drop
+        var length = await reader.ReadBlockAsync(buffer, limit.Token).AsTask().WaitAsync(limit.Token);
         if (length > MaxBody)
         {
             return null;

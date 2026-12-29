@@ -321,11 +321,29 @@ sealed class Broadcaster
     /// <summary>
     /// Answers a browser's offer. hosts are the addresses the browser may reach this server at: each becomes a
     /// host candidate on the viewer's UDP port (the container's own addresses mean nothing to the browser).
+    /// keys: whether the viewer's data channel may send the remote's keys (see <see cref="ViewerTokens"/>).
     /// </summary>
-    public async Task<string> Answer(string offerSdp, IEnumerable<string> hosts)
+    public async Task<string> Answer(string offerSdp, IEnumerable<string> hosts, bool keys)
     {
         var port = ports.Take();
-        var pc = new RTCPeerConnection(new RTCConfiguration(), bindPort: port);
+        RTCPeerConnection? pc = null;
+        try
+        {
+            pc = new RTCPeerConnection(new RTCConfiguration(), bindPort: port);
+            return await Answer(pc, port, offerSdp, hosts, keys);
+        }
+        catch
+        {
+            // An offer it cannot answer: neither the connection nor its port stay taken. (It is not among the viewers
+            // yet, whose port goes back when they leave.)
+            pc?.close();
+            ports.Release(port);
+            throw;
+        }
+    }
+
+    async Task<string> Answer(RTCPeerConnection pc, int port, string offerSdp, IEnumerable<string> hosts, bool keys)
+    {
         pc.addTrack(new MediaStreamTrack(new VideoFormat(VideoCodecsEnum.H264, 96, 90000, "packetization-mode=1;profile-level-id=42e01f;level-asymmetry-allowed=1"), MediaStreamStatusEnum.SendOnly));
         pc.addTrack(new MediaStreamTrack(new AudioFormat(AudioCodecsEnum.OPUS, 111, 48000, 2, "minptime=10;useinbandfec=1"), MediaStreamStatusEnum.SendOnly));
         pc.onconnectionstatechange += state =>
@@ -384,16 +402,17 @@ sealed class Broadcaster
                     : "network: clean again, bit rate back to the settings'");
             }
         };
-        pc.ondatachannel += channel =>
+        if (keys)
         {
-            channel.onmessage += (_, _, data) => Key?.Invoke(Encoding.UTF8.GetString(data));
-        };
+            pc.ondatachannel += channel =>
+            {
+                channel.onmessage += (_, _, data) => Key?.Invoke(Encoding.UTF8.GetString(data));
+            };
+        }
 
         var result = pc.setRemoteDescription(new RTCSessionDescriptionInit { type = RTCSdpType.offer, sdp = offerSdp });
         if (result != SetDescriptionResultEnum.OK)
         {
-            pc.close();
-            ports.Release(port);
             throw new InvalidOperationException("offer refused: " + result);
         }
 
