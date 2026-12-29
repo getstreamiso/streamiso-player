@@ -9,14 +9,7 @@ updates:
       all:
         patterns: ["*"]
   - package-ecosystem: nuget
-    directory: "/src"
-    schedule:
-      interval: monthly
-    groups:
-      all:
-        patterns: ["*"]
-  - package-ecosystem: nuget
-    directory: "/tests"
+    directories: ["/src", "/tests"] # together: the tests take the player's packages
     schedule:
       interval: monthly
     groups:
@@ -29,3 +22,10 @@ updates:
     groups:
       all:
         patterns: ["*"]
+    ignore:
+      # Java 11 on purpose: with a newer one the Blu-ray menus do not open (see the Dockerfile)
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
+      # goes up with the project's TargetFramework and packages.lock.json, by hand
+      - dependency-name: "dotnet/sdk"
+        update-types: ["version-update:semver-major"]
