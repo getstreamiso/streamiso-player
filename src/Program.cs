@@ -53,7 +53,7 @@ void AddSession()
     vlc.SoundFlushed += audio.Flush;
     var stream = new Broadcaster(own, vlc, audio, ports, Playing);
     var launcher = new Launcher(own, vlc, audio);
-    var rc = new Rc(own, vlc, audio, () => launcher.IsOpen);
+    var rc = new Rc(own, vlc, audio, () => launcher.IsOpen, () => launcher.NoMenus);
 
     // The remote's keys from the stream page's data channel. Arrows and OK move in the disc's menus.
     stream.Key += key =>

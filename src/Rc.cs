@@ -17,13 +17,19 @@ sealed class Rc
     readonly Vlc vlc;
     readonly AudioClock audio;
     readonly Func<bool> open;
+    readonly Func<bool> fromZero;
 
-    public Rc(Settings settings, Vlc vlc, AudioClock audio, Func<bool> open)
+    /// <summary>
+    /// open: whether a disc is. fromZero: whether libVLC counts its titles from 0 (a Blu-ray without its menus);
+    /// here they always count from 1, as a DVD's.
+    /// </summary>
+    public Rc(Settings settings, Vlc vlc, AudioClock audio, Func<bool> open, Func<bool> fromZero)
     {
         this.settings = settings;
         this.vlc = vlc;
         this.audio = audio;
         this.open = open;
+        this.fromZero = fromZero;
     }
 
     public void Start(CancellationToken stop)
@@ -214,11 +220,11 @@ sealed class Rc
                 case "title":
                     if (arg == "")
                     {
-                        Say($"Currently playing title {p.Title}/{p.TitleCount}.");
+                        Say($"Currently playing title {p.Title + (fromZero() ? 1 : 0)}/{p.TitleCount}.");
                     }
                     else if (int.TryParse(arg, out var t))
                     {
-                        p.Title = t; // title 0: dvdnav's menus (the Root menu of the part playing)
+                        p.Title = fromZero() ? t - 1 : t; // title 0: dvdnav's menus (the Root menu of the part playing)
                     }
 
                     break;

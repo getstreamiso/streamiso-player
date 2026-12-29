@@ -81,7 +81,7 @@ sealed class Web
         try
         {
             var (stream, path) = Route(req.Url!.AbsolutePath);
-            if (stream is null && path != "/api/login" && path != "/api/log")
+            if (stream is null && path is not ("/api/login" or "/api/log" or "/api/bluray" or "/api/bluray/still"))
             {
                 await Reply(ctx, 404, new { message = "not found" });
                 return;
@@ -128,6 +128,15 @@ sealed class Web
                         await Reply(ctx, 401, new { message = "invalid username or password" });
                     }
 
+                    break;
+                case ("GET", "/api/bluray") or ("GET", "/api/bluray/still"):
+                    if (req.Headers["Authorization"] is not { } bdAuth || !bdAuth.StartsWith("Bearer ") || !tokens.ContainsKey(bdAuth[7..]))
+                    {
+                        await Reply(ctx, 401, new { message = "no session" });
+                        break;
+                    }
+
+                    await BlurayCall(ctx, path);
                     break;
                 case ("GET", "/api/log"):
                     // the last lines of the player's log, newest first (the admin's token, as the room's calls)
@@ -284,6 +293,39 @@ sealed class Web
         {
             return null;
         }
+    }
+
+    // The titles of a Blu-ray image, or a still of one. Only of the media's folder, as the discs opened.
+    async Task BlurayCall(HttpListenerContext ctx, string path)
+    {
+        var query = System.Web.HttpUtility.ParseQueryString(ctx.Request.Url!.Query);
+        var image = query["path"] ?? "";
+        if (!image.StartsWith(settings.MediaPrefix) || image.Contains("/../") || !System.IO.File.Exists(image))
+        {
+            await Reply(ctx, 404, new { message = "no such image" });
+            return;
+        }
+
+        if (path == "/api/bluray")
+        {
+            var titles = Bluray.Titles(image);
+            await Reply(ctx, titles is null ? 404 : 200, titles ?? new { message = "not a Blu-ray" });
+            return;
+        }
+
+        _ = uint.TryParse(query["playlist"], out var playlist);
+        _ = double.TryParse(query["at"], System.Globalization.CultureInfo.InvariantCulture, out var at);
+        var still = Bluray.Still(image, playlist, Math.Max(0, at));
+        if (still is null)
+        {
+            await Reply(ctx, 404, new { message = "no picture there" });
+            return;
+        }
+
+        ctx.Response.ContentType = "image/jpeg";
+        ctx.Response.ContentLength64 = still.Length;
+        await ctx.Response.OutputStream.WriteAsync(still);
+        ctx.Response.Close();
     }
 
     static async Task Reply(HttpListenerContext ctx, int status, object? body)

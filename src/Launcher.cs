@@ -134,8 +134,16 @@ sealed class Launcher
     // The options a disc may be opened with, from the lines after its path (see the summary above).
     static readonly Regex MediaOption = new("^((menu-language|audio-language)=[a-z]{2,3}|sub-language=([a-z]{2,3}|none))$");
 
+    /// <summary>A Blu-ray opened without its menus: straight in a title.</summary>
+    public bool NoMenus { get; private set; }
+
+    // The number of an option line such as "title=3"; 0 when there is none.
+    static int Number(string[] lines, string name) =>
+        lines.Skip(1).Where(l => Regex.IsMatch(l, $"^{name}=[0-9]{{1,6}}$")).Select(l => int.Parse(l[(name.Length + 1)..])).FirstOrDefault();
+
     void OpenMedia(string state)
     {
+        NoMenus = false;
         var lines = state.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var want = lines.Length > 0 ? lines[0] : "";
         var (mode, target, fourcc) = want switch
@@ -172,6 +180,22 @@ sealed class Launcher
                 if (lines.Skip(1).Contains("menus=off"))
                 {
                     options.Add(":no-bluray-menu");
+                    NoMenus = true;
+                    // Opened right where it is to play: a jump while paused, before the first play, upsets libVLC's
+                    // clock, and the sound is dropped as too late.
+                    if (Number(lines, "title") is > 0 and var title)
+                    {
+                        mrl += $"#{title - 1}"; // libVLC counts them from 0 here
+                        if (Number(lines, "chapter") is > 1 and var chapter)
+                        {
+                            mrl += $":{chapter - 1}";
+                        }
+                    }
+
+                    if (Number(lines, "start") is > 0 and var start)
+                    {
+                        options.Add(":start-time=" + start);
+                    }
                 }
 
                 break;
