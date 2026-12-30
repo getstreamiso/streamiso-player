@@ -92,10 +92,10 @@ jobs:
 
       - name: It runs as its own user, on a system it cannot write
         run: |
-          docker volume create info
+          docker volume create info && docker volume create hls
           docker run --rm -v info:/info --entrypoint sh streamiso-player:test -c 'echo {} > /info/old.json; chmod 600 /info/old.json' # by an older player, as root
           docker run -d --name limited --read-only --tmpfs /tmp --security-opt no-new-privileges --cap-drop ALL \
-            --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_READ_SEARCH -v info:/info -p 8082:8080 streamiso-player:test
+            --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_READ_SEARCH -v info:/info -v hls:/hls -p 8082:8080 streamiso-player:test
           for _ in $(seq 1 20); do curl -sf http://localhost:8082/1/ >/dev/null && break; sleep 1; done
           curl -sf http://localhost:8082/1/ | grep -qi '<video' || { docker logs limited; exit 1; }
           docker exec limited sh -c '

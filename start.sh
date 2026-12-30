@@ -14,7 +14,10 @@ groups=$(stat -c %g /dev/dri/renderD* /dev/dri/card* 2>/dev/null | grep -vx 0 | 
 if [ -n "$groups" ]; then groups=--groups=$groups; else groups=--clear-groups; fi
 drop="setpriv --reuid=player --regid=player $groups --inh-caps=-all,+dac_read_search --ambient-caps=-all,+dac_read_search"
 
-if chown -Rh player:player /info /hls 2>/dev/null && $drop true 2>/dev/null; then
+if $drop true 2>/dev/null; then
+    for folder in /info /hls; do
+        chown -Rh player:player "$folder" || echo "[player] $folder stays as it is: the player may not write to it"
+    done
     export HOME=/tmp/player
     mkdir -p "$HOME" && chown player:player "$HOME"
     exec $drop "$player" "$@"
