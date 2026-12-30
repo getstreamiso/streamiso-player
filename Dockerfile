@@ -115,7 +115,11 @@ COPY --from=blend /libspudec_plugin.so /usr/lib/x86_64-linux-gnu/vlc/plugins/cod
 COPY --from=build /out /app
 COPY www /app/www
 # The folders the compose file mounts, there also without it: the player writes its passwords to /info
-RUN mkdir -p /info /hls /state
+RUN mkdir -p /info /hls /state; \
+    # who the player runs as (start.sh)
+    echo 'player:x:10001:10001::/tmp/player:/usr/sbin/nologin' >> /etc/passwd; \
+    echo 'player:x:10001:' >> /etc/group
+COPY --chmod=755 start.sh /start.sh
 WORKDIR /app
 EXPOSE 8080 4212
-ENTRYPOINT ["/app/streamiso-player"]
+ENTRYPOINT ["/start.sh"]
