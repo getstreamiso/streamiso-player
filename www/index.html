@@ -26,6 +26,7 @@
 //   from the parent: {streamiso: true, type: "start"}: the big start button was clicked (sound is allowed now)
 //                    {streamiso: true, type: "control", allowed}: whether the viewer controls the session (watching
 //                    together); when not, menu keys go to the parent, which asks the catalog, not to the data channel
+//                    {streamiso: true, type: "volume", value}: this viewer's own volume (0-100), whatever the others'
 // The picture and sound come over WebRTC from the player (one POST with the offer, the answer back); the
 // remote's arrows and OK go to the parent, which sends them to the catalog.
 // Plain ES5 with no library: TV browsers are old (Tizen 5.5 is Chromium 69 and parses nothing newer).
@@ -139,8 +140,23 @@
   // ------------------------------------------------------------------ picture and sound
   // Sound first; if the browser blocks autoplay with sound, the picture plays muted and the parent's start
   // button (a real click) turns the sound on.
+  // The volume is this viewer's own. At 0 the video is muted: iPhones and iPads ignore video.volume, not muted.
+  var level = 100;
+  function sound() {
+    video.volume = level / 100;
+    video.muted = level === 0;
+  }
+  function setLevel(value) {
+    if (typeof value !== "number" || !(value >= 0 && value <= 100)) return;
+    var silent = level === 0;
+    level = value;
+    video.volume = level / 100;
+    if (level === 0) video.muted = true;
+    else if (silent) play(); // muted by the volume: sound again, or still muted if the browser blocks it
+  }
+
   function play() {
-    video.muted = false;
+    sound();
     var p = video.play();
     if (p && p.then) {
       p.then(null, function () {
@@ -163,7 +179,7 @@
 
   var lastOk = null;
   setInterval(function () {
-    var ok = !video.paused && !video.muted;
+    var ok = !video.paused && (!video.muted || level === 0);
     if (ok !== lastOk) {
       lastOk = ok;
       document.body.className = ok || !video.srcObject ? "" : "blocked";
@@ -179,10 +195,10 @@
   window.addEventListener("message", function (e) {
     if (e.source !== window.parent || !e.data || e.data.streamiso !== true) return;
     if (e.data.type === "control") { control = e.data.allowed !== false; return; }
+    if (e.data.type === "volume") { setLevel(e.data.value); return; }
     if (e.data.type !== "start") return;
     focusVideo();
-    video.muted = false;
-    video.volume = 1;
+    sound();
     var p = video.play();
     if (p && p.then) p.then(null, function () { /* ignore */ });
   });
@@ -203,8 +219,8 @@
   // When the browser blocked sound, the catalog brings this page forward (audio CDs have nothing else to look
   // at): any click, tap or key is a user gesture that may turn it on.
   function unlock() {
-    if (!video.muted && !video.paused) return;
-    video.muted = false;
+    if ((!video.muted || level === 0) && !video.paused) return;
+    sound();
     var p = video.play();
     if (p && p.then) p.then(null, function () { /* ignore */ });
   }
