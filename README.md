@@ -78,6 +78,23 @@ The image has Intel's VA-API driver. The container needs the chip's device: moun
 `device_cgroup_rules: ["c 226:* rw"]` (or `--device /dev/dri`, with which the container does not start on a server that
 has none). StreamISO's README has [the whole guide](https://github.com/getstreamiso/streamiso#graphics-chip).
 
+## Who it runs as
+
+A Blu-ray's menus are Java programs, so the player runs as a user of its own (`player`, 10001), with no right to write
+anything but its folders (`start.sh`). The container starts as root to hand that user the folders of the volumes, and
+the player keeps one of root's powers: reading any file, for discs that only their owner can read. In the compose file:
+
+```yaml
+    cap_add: [CHOWN, SETUID, SETGID, DAC_READ_SEARCH] # with cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:size=512m"]
+```
+
+- Without those capabilities, as with an older compose file, it runs as root, as before, and says so in the log.
+- A player from before this change needs its older compose file again: without it, it cannot write to the folders.
+- Of the graphics chip's device, the group that owns it is what counts. On a server where only root may open
+  `/dev/dri/renderD128`, the CPU encodes.
+
 ## Debugging
 
 `docker logs streamiso-player` shows what was opened and libVLC's warnings. In the service's `environment`,
