@@ -79,8 +79,28 @@ RUN set -eux; \
     rm libbluray-bdj_*.deb; \
     ls /usr/share/java/libbluray-j2se-*.jar; \
     rm -rf /var/lib/apt/lists/*; \
+    cd /usr/lib/x86_64-linux-gnu/vlc/plugins; \
     # The sound goes to memory as PCM: no S/PDIF passthrough (it would hand over AC3 undecoded).
-    rm -f /usr/lib/x86_64-linux-gnu/vlc/plugins/codec/libspdif_plugin.so
+    rm -f codec/libspdif_plugin.so; \
+    # What the player never uses of VLC goes, with the libraries only that needed: it opens disc images and files,
+    # and hands the pictures and the sound over in memory. So no network, no discovery, no screen, no encoders.
+    rm -r services_discovery stream_out stream_extractor access_output mux control gui lua keystore meta_engine; \
+    find access -name '*.so' | grep -vE '/lib(filesystem|dvdnav|dvdread|libbluray|cdda|vcd|imem|idummy)_plugin' | xargs rm; \
+    rm audio_output/libpulse_plugin.so audio_output/libalsa_plugin.so video_output/libfb_plugin.so \
+        codec/libx26* codec/libsvgdec_plugin.so codec/libtheora_plugin.so codec/libvaapi* \
+        misc/libaddons* misc/libaudioscrobbler_plugin.so misc/libdbus_screensaver_plugin.so misc/libexport_plugin.so \
+        misc/libfingerprinter_plugin.so misc/libgnutls_plugin.so misc/libvod_rtsp_plugin.so misc/libxdg_screensaver_plugin.so \
+        logger/libsd_journal_plugin.so logger/libsyslog_plugin.so; \
+    # apt would not take out a library a package names, so dpkg does; the check after it finds one still in use.
+    # Mesa and its compiler are for drawing on a screen: Intel's driver, which encodes, does without them.
+    for p in libupnp17t64 libixml11t64 libnfs14 libssh2-1t64 libarchive13t64 libmtp9t64 libshout3 libtheora0 libtag2 \
+        libsecret-1-0 liblirc-client0t64 liblua5.2-0 libavahi-client3 libavahi-common3 libtiff6 \
+        mesa-libgallium libglx-mesa0 libgl1-mesa-dri libllvm19 libz3-4 libsqlite3-0 liblastlog2-2 login mount; do \
+        if dpkg -s "$p" >/dev/null 2>&1; then dpkg --purge --force-depends --force-remove-protected "$p"; fi; \
+    done; \
+    for f in $(find . -name '*.so') $(find /usr/lib/x86_64-linux-gnu/dri -name 'iHD*.so') /usr/bin/ffmpeg /usr/bin/bd_list_titles; do \
+        if ldd "$f" | grep 'not found'; then echo "$f lost a library"; exit 1; fi; \
+    done
 COPY --from=java /opt/java/openjdk /opt/java
 # libbluray looks for Java here
 ENV JAVA_HOME=/opt/java
