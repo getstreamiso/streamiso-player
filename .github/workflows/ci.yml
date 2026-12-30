@@ -1,5 +1,5 @@
 # Builds the image on every pull request. A push to master publishes ghcr.io/getstreamiso/streamiso-player:master,
-# and a v* tag publishes that version and latest.
+# and a v* tag publishes that version and latest (again once a week, see refresh.yml).
 name: CI
 
 on:
@@ -57,7 +57,12 @@ jobs:
         with:
           context: .
           load: true
-          tags: streamiso-player:test
+          pull: true
+          no-cache: ${{ github.event_name == 'workflow_dispatch' }} # started by refresh.yml, for the packages of the day
+          tags: |
+            streamiso-player:test
+            ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -69,7 +74,13 @@ jobs:
             test -f /app/www/index.html
             /opt/java/bin/java -version 2>&1 | grep -q "\"11\."
             ls /usr/share/java/libbluray-j2se-*.jar
-            ! ls /usr/lib/x86_64-linux-gnu/vlc/plugins/codec/libspdif_plugin.so 2>/dev/null'
+            ! ls /usr/lib/x86_64-linux-gnu/vlc/plugins/codec/libspdif_plugin.so 2>/dev/null
+            # what the player does not use of VLC is out, and what it opens discs with is in
+            cd /usr/lib/x86_64-linux-gnu/vlc/plugins
+            ! ls -d services_discovery stream_out lua 2>/dev/null
+            ls access/libdvdnav_plugin.so access/liblibbluray_plugin.so access/libfilesystem_plugin.so \
+              demux/librawaud_plugin.so demux/libps_plugin.so demux/libts_plugin.so audio_output/libamem_plugin.so \
+              video_output/libvmem_plugin.so video_filter/libdeinterlace_plugin.so'
 
       - name: The player starts and serves each session's page
         run: |
@@ -86,12 +97,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish
+      - name: Publish the image that was checked
         if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: echo "$TAGS" | while read -r tag; do [ -z "$tag" ] || docker push "$tag"; done

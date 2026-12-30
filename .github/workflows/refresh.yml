@@ -1,0 +1,25 @@
+# Once a week, the newest release's image is built again, with the fixes its packages got since: its checks (ci.yml, at
+# that tag) run again without the cache, and publish it under the same version and latest.
+name: Refresh the release's image
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Run the newest release's checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(git ls-remote --tags --refs --sort=-v:refname "https://github.com/$GITHUB_REPOSITORY.git" 'v*' | head -n 1 | sed 's#.*refs/tags/##')
+          [ -n "$tag" ] || { echo "No release found"; exit 1; }
+          echo "Building $tag again"
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$tag"
