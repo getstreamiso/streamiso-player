@@ -20,6 +20,7 @@ namespace StreamIso.Player;
 ///   POST /api/login             {username, password} -> {token}, with the admin password (see Secrets); also
 ///                               under a session's number, for every session
 ///   GET  /&lt;n&gt;/api/room/broadcast  {is_active, url}; POST .../start, .../stop: HLS in HLS_DIR/&lt;n&gt;
+///   GET  /&lt;n&gt;/api/room/viewers    {count}: the WebRTC viewers connected (a page in the background too)
 ///   GET  /&lt;n&gt;/api/room/screen     {width, height, rate}; POST: the largest picture sent
 /// </summary>
 sealed class Web
@@ -231,6 +232,9 @@ sealed class Web
                 break;
             case ("POST", "broadcast/stop"):
                 await Reply(ctx, stream.Hls.Stop() ? 204 : 422, null);
+                break;
+            case ("GET", "viewers"):
+                await Reply(ctx, 200, new { count = stream.ViewerCount });
                 break;
             case ("GET", "screen"):
                 await Reply(ctx, 200, new { width = stream.Screen.Width, height = stream.Screen.Height, rate = stream.Fps });
