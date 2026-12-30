@@ -1,0 +1,18 @@
+# Keeps a draft of the next release, for a person to publish. How a version comes out:
+# https://github.com/getstreamiso/.github/blob/master/RELEASING.md
+name: Release draft
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    uses: getstreamiso/.github/.github/workflows/release-draft.yml@9cf68753c7dba88b0201926db8665ba8fcdf4118 # master
+    with:
+      files: VERSION
+      name: StreamISO player

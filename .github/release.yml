@@ -1,0 +1,19 @@
+# How the notes of a release group its pull requests, by their labels
+changelog:
+  categories:
+    - title: To do when upgrading
+      labels: [breaking]
+    - title: Safer
+      labels: [security]
+    - title: New
+      labels: [enhancement]
+    - title: Faster
+      labels: [performance]
+    - title: Fixed
+      labels: [bug]
+    - title: Documentation
+      labels: [documentation]
+    - title: Under the hood
+      labels: [maintenance, dependencies]
+    - title: Other changes
+      labels: ["*"]

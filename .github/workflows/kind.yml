@@ -1,0 +1,17 @@
+# Every pull request says what kind of change it is, with a label.
+name: Kind
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: kind-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  kind:
+    uses: getstreamiso/.github/.github/workflows/pr-kind.yml@9cf68753c7dba88b0201926db8665ba8fcdf4118 # master
