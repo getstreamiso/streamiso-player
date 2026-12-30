@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   draft:
-    uses: getstreamiso/.github/.github/workflows/release-draft.yml@9cf68753c7dba88b0201926db8665ba8fcdf4118 # master
+    uses: getstreamiso/.github/.github/workflows/release-draft.yml@be41b39328966bba41a09a6e3533fbcd614d8c23 # master
     with:
       files: VERSION
       name: StreamISO player
